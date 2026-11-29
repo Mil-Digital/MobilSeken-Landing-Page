@@ -49,9 +49,12 @@ async function processImages(carId: string, listing: OlxListing): Promise<CarIma
     if (seen.has(hash)) continue;
     seen.add(hash);
     const base = sharp(buf).rotate(); // perbaiki orientasi EXIF
-    // Satu ukuran sumber (1080px); next/image membuat ukuran lain sesuai layar.
+    // Ukuran 1080px (utama) + 480px (thumbnail), langsung dari Blob tanpa optimasi gambar Vercel.
     const large = await base.clone().resize({ width: 1080, withoutEnlargement: true }).webp({ quality: 88 }).toBuffer({ resolveWithObject: true });
     const src = await putMedia(`${carId}/${hash}-1080.webp`, large.data);
+    // Versi kecil untuk thumbnail & kartu (dipakai src/lib/image-loader.ts).
+    const small = await base.clone().resize({ width: 480, withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
+    await putMedia(`${carId}/${hash}-480.webp`, small);
     const blur = await base.clone().resize(20).webp({ quality: 40 }).toBuffer();
     images.push({
       src,

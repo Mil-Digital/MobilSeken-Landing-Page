@@ -11,6 +11,9 @@ const nextConfig: NextConfig = {
     "/*": ["./content/catalog/**/*.json"],
   },
   images: {
+    // Foto mobil diambil langsung dari Blob (sudah dikecilkan saat impor), lihat src/lib/image-loader.ts.
+    loader: "custom",
+    loaderFile: "./src/lib/image-loader.ts",
     formats: ["image/avif", "image/webp"],
     qualities: [75, 85],
     // Foto mobil hasil impor disimpan di Vercel Blob.
