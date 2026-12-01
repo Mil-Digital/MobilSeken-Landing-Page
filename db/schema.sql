@@ -59,3 +59,13 @@ alter table events add column if not exists channel text;       -- meta_ads | me
 alter table events add column if not exists platform text;      -- facebook | instagram | messenger | audience_network | …
 create index if not exists events_session_idx on events (session);
 create index if not exists events_channel_ts_idx on events (channel, ts desc);
+
+-- Kualitas lead & lokasi (Des 2026).
+-- junk: klik WA/telepon yang tidak dihitung sebagai lead (klik ganda untuk mobil yang sama dalam 24 jam,
+-- atau terjadi < 1,5 detik setelah halaman tampil = kemungkinan tersentuh tidak sengaja). Tidak dikirim ke Meta.
+alter table events add column if not exists junk boolean not null default false;
+-- Perkiraan lokasi dari alamat IP (header Vercel). Tidak menyimpan alamat IP.
+alter table events add column if not exists city text;
+alter table events add column if not exists region text;   -- kode provinsi ISO 3166-2, mis. JB, JK, BT
+alter table events add column if not exists country text;  -- kode negara, mis. ID
+create index if not exists events_lead_visitor_idx on events (visitor, ts desc) where type in ('wa_click', 'tel_click');

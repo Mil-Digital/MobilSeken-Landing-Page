@@ -3,7 +3,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { demoReport } from "@/lib/analytics/demo";
-import { emptyReport, getReport, RANGES, type Delta, type NamedRow, type Range, type Report } from "@/lib/analytics/report";
+import { emptyReport, getReport, RANGES, type Delta, type GeoRow, type NamedRow, type Range, type Report } from "@/lib/analytics/report";
 import { LineChart, RadialHours } from "./laporan/charts";
 import { PIXEL_ID } from "@/lib/meta/events";
 import { CATEGORIES } from "@/lib/category";
@@ -59,6 +59,15 @@ const BUTTON: Record<string, string> = {
   photo_open: "Foto layar penuh",
 };
 const PLATFORM: Record<string, string> = { instagram: "Instagram", facebook: "Facebook", messenger: "Messenger", audience_network: "Audience Network", threads: "Threads" };
+/** Kode provinsi ISO 3166-2:ID dari header lokasi Vercel. */
+const PROVINCE: Record<string, string> = {
+  AC: "Aceh", BA: "Bali", BB: "Bangka Belitung", BE: "Bengkulu", BT: "Banten", GO: "Gorontalo", JA: "Jambi", JB: "Jawa Barat",
+  JI: "Jawa Timur", JK: "DKI Jakarta", JT: "Jawa Tengah", KB: "Kalimantan Barat", KI: "Kalimantan Timur", KR: "Kepulauan Riau",
+  KS: "Kalimantan Selatan", KT: "Kalimantan Tengah", KU: "Kalimantan Utara", LA: "Lampung", MA: "Maluku", MU: "Maluku Utara",
+  NB: "NTB", NT: "NTT", PA: "Papua", PB: "Papua Barat", RI: "Riau", SA: "Sulawesi Utara", SB: "Sumatera Barat",
+  SG: "Sulawesi Tenggara", SN: "Sulawesi Selatan", SR: "Sulawesi Barat", SS: "Sumatera Selatan", ST: "Sulawesi Tengah",
+  SU: "Sumatera Utara", YO: "DI Yogyakarta",
+};
 
 const fmt = (v: number) => v.toLocaleString("id-ID");
 const pct = (a: number, b: number) => (b > 0 ? (a / b) * 100 : 0);
@@ -81,10 +90,11 @@ async function Dashboard({ searchParams }: { searchParams: Search }) {
   }
   const t = report.totals;
   const days = report.daily.map((d) => d.day);
-  const conv = pct(t.leadSessions.now, t.sessions.now);
-  const convPrev = pct(t.leadSessions.prev, t.sessions.prev);
-  const metaConv = pct(t.metaLeadSessions.now, t.metaSessions.now);
-  const metaConvPrev = pct(t.metaLeadSessions.prev, t.metaSessions.prev);
+  // Konversi = orang yang menghubungi ÷ orang yang berkunjung.
+  const conv = pct(t.leads.now, t.visitors.now);
+  const convPrev = pct(t.leads.prev, t.visitors.prev);
+  const metaConv = pct(t.metaLeads.now, t.metaVisitors.now);
+  const metaConvPrev = pct(t.metaLeads.prev, t.metaVisitors.prev);
   const q = (x: number) => `?r=${x}${demo ? "&demo=1" : ""}`;
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "https"}://${h.get("x-forwarded-host") ?? h.get("host")}`;
@@ -128,7 +138,7 @@ async function Dashboard({ searchParams }: { searchParams: Search }) {
           <div className="flex flex-col gap-5 sm:flex-row">
             <div className="sm:w-[45%]">
               <h2 id="k-leads" className="text-body text-steel">
-                Leads
+                Leads <span className="text-[12px]">· orang yang menghubungi</span>
               </h2>
               <p className="mt-3 flex items-baseline gap-2">
                 <span className="dash-num text-[52px] text-platinum md:text-[60px]">{fmt(t.leads.now)}</span>
@@ -140,6 +150,11 @@ async function Dashboard({ searchParams }: { searchParams: Search }) {
               <p className="mt-1 text-micro text-steel">
                 Konversi <b className="text-platinum">{pctLabel(conv)}</b> <Change d={{ now: conv, prev: convPrev }} small points />
               </p>
+              {t.clicks > 0 && (
+                <p className="mt-2 text-[11.5px] leading-snug text-steel" title="Klik ganda untuk mobil yang sama dalam 24 jam, atau klik kurang dari 1,5 detik setelah halaman tampil (kemungkinan tersentuh tidak sengaja). Tidak dihitung dan tidak dikirim ke Meta.">
+                  Dari {fmt(t.clicks)} klik WA/telepon, {fmt(t.junk)} diabaikan (klik ganda / terlalu cepat).
+                </p>
+              )}
             </div>
             <div className="dash-inset min-w-0 flex-1 px-3 pt-3 pb-8">
               <p className="mb-2 px-1 text-[12px] text-steel">Leads per hari</p>
@@ -187,24 +202,22 @@ async function Dashboard({ searchParams }: { searchParams: Search }) {
             <h2 id="meta-title" className="text-[20px] font-semibold tracking-[-0.02em] text-platinum">
               Iklan Meta
             </h2>
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-micro text-steel">
-              {report.meta.platforms.length === 0 ? (
-                <span>Belum ada kunjungan dari Facebook/Instagram</span>
-              ) : (
-                report.meta.platforms.map((p) => (
-                  <span key={p.name}>
-                    {PLATFORM[p.name] ?? p.name} <b className="tnum text-platinum">{fmt(p.sessions)}</b>
-                  </span>
-                ))
-              )}
-            </div>
+            <span className="dash-label">angka = orang</span>
           </div>
           <div className="mt-5 grid grid-cols-3 gap-3">
-            <Stat label="Kunjungan dari iklan" value={fmt(t.metaSessions.now)} d={t.metaSessions} />
+            <Stat label="Pengunjung dari iklan" value={fmt(t.metaVisitors.now)} d={t.metaVisitors} />
             <Stat label="Leads dari iklan" value={fmt(t.metaLeads.now)} d={t.metaLeads} />
             <Stat label="Konversi iklan" value={pctLabel(metaConv)} d={{ now: metaConv, prev: metaConvPrev }} points />
           </div>
-          <div className="mt-6 grid gap-4 md:grid-cols-2">
+          <div className="mt-6">
+            <NamedTable
+              title="Penempatan (placement)"
+              rows={report.meta.platforms.map((p) => ({ ...p, name: PLATFORM[p.name] ?? p.name }))}
+              showJunk
+            />
+            <PlacementNote rows={report.meta.platforms} />
+          </div>
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
             <NamedTable title="Kampanye" rows={report.meta.campaigns} />
             <NamedTable title="Iklan" rows={report.meta.ads} />
           </div>
@@ -249,6 +262,8 @@ async function Dashboard({ searchParams }: { searchParams: Search }) {
         </section>
       </div>
 
+      <GeoSection geo={report.geo} />
+
       {/* Baris 3: mobil paling diminati + sumber */}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:gap-5 lg:grid-cols-12">
         <section className="dash-card lg:col-span-8" aria-labelledby="cars-title">
@@ -272,14 +287,14 @@ async function Dashboard({ searchParams }: { searchParams: Search }) {
           <h2 id="src-title" className="text-[20px] font-semibold tracking-[-0.02em] text-platinum">
             Sumber pengunjung
           </h2>
-          <p className="mt-1 text-micro text-steel">Kunjungan dan sesi yang berakhir menghubungi.</p>
+          <p className="mt-1 text-micro text-steel">Orang yang berkunjung dan yang menghubungi.</p>
           <Bars
             rows={report.channels.map((c) => ({
               key: c.channel,
               label: CHANNEL[c.channel]?.label ?? c.channel,
               color: CHANNEL[c.channel]?.color ?? "var(--viz-muted)",
-              value: c.sessions,
-              note: `${fmt(c.leadSessions)} lead · ${pctLabel(pct(c.leadSessions, c.sessions))}`,
+              value: c.visitors,
+              note: `${fmt(c.leads)} lead · ${pctLabel(pct(c.leads, c.visitors))}`,
             }))}
             empty="Belum ada kunjungan."
           />
@@ -417,32 +432,134 @@ function Stat({ label, value, d, points }: { label: string; value: string; d: De
   );
 }
 
-function NamedTable({ title, rows }: { title: string; rows: NamedRow[] }) {
+function NamedTable({ title, rows, showJunk }: { title: string; rows: NamedRow[]; showJunk?: boolean }) {
+  const cols = showJunk ? "grid-cols-[1fr_auto_auto_auto_auto]" : "grid-cols-[1fr_auto_auto_auto]";
   return (
     <div className="dash-inset p-4">
-      <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-3 text-[11px]">
+      <div className={`grid ${cols} gap-x-3 text-[11px]`}>
         <span className="dash-label">{title}</span>
-        <span className="dash-label text-right">Kunj.</span>
+        <span className="dash-label text-right">Orang</span>
         <span className="dash-label text-right">Leads</span>
         <span className="dash-label w-12 text-right">Konv.</span>
+        {showJunk && (
+          <span className="dash-label w-16 text-right" title="Klik WA/telepon yang diabaikan: ganda atau terlalu cepat">
+            Diabaikan
+          </span>
+        )}
       </div>
       {rows.length === 0 ? (
         <p className="mt-3 text-micro text-steel">Belum ada data.</p>
       ) : (
         <ul className="mt-2">
           {rows.map((r) => (
-            <li key={r.name} className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-3 border-t border-hairline py-2 text-micro">
+            <li key={r.name} className={`grid ${cols} items-center gap-x-3 border-t border-hairline py-2 text-micro`}>
               <span className="truncate text-platinum" title={r.name}>
                 {r.name}
               </span>
-              <span className="tnum text-right text-steel">{fmt(r.sessions)}</span>
+              <span className="tnum text-right text-steel">{fmt(r.visitors)}</span>
               <span className="tnum text-right text-platinum">{fmt(r.leads)}</span>
-              <span className="tnum w-12 text-right text-steel">{pctLabel(pct(r.leads, r.sessions))}</span>
+              <span className="tnum w-12 text-right text-steel">{pctLabel(pct(r.leads, r.visitors))}</span>
+              {showJunk && <span className="tnum w-16 text-right text-steel">{r.junk > 0 ? `${fmt(r.junk)} klik` : "—"}</span>}
             </li>
           ))}
         </ul>
       )}
     </div>
+  );
+}
+
+/** Peringatan bila konversi Audience Network jauh di atas Facebook (tanda klik tidak sengaja). */
+function PlacementNote({ rows }: { rows: NamedRow[] }) {
+  const an = rows.find((r) => r.name === "audience_network");
+  const fb = rows.find((r) => r.name === "facebook");
+  if (!an || an.visitors < 30) return null;
+  const anConv = pct(an.leads, an.visitors);
+  const fbConv = fb ? pct(fb.leads, fb.visitors) : 0;
+  if (fb && anConv <= fbConv * 1.8) return null;
+  return (
+    <p className="mt-3 rounded-[12px] bg-[rgb(201_133_0/0.12)] px-3 py-2 text-[12px] leading-relaxed text-platinum">
+      Konversi Audience Network ({pctLabel(anConv)}) jauh di atas Facebook ({pctLabel(fbConv)}). Placement ini sering menghasilkan klik tidak
+      sengaja dari dalam aplikasi/game. Cocokkan dengan jumlah chat yang benar-benar masuk sebelum menambah budget; bila chat asli sedikit,
+      kecualikan lewat Ads Manager → Account controls → Excluded placements.
+    </p>
+  );
+}
+
+/** Kota & provinsi pengunjung (perkiraan dari alamat IP) untuk menentukan lokasi target iklan. */
+function GeoSection({ geo }: { geo: Report["geo"] }) {
+  const since = geo.since
+    ? new Date(geo.since).toLocaleDateString("id-ID", { day: "numeric", month: "long", timeZone: "Asia/Jakarta" })
+    : null;
+  const max = Math.max(1, ...geo.cities.map((c) => c.visitors));
+  const total = geo.regions.reduce((s, r) => s + r.visitors, 0) || 1;
+  return (
+    <section className="dash-card" aria-labelledby="geo-title">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h2 id="geo-title" className="text-[20px] font-semibold tracking-[-0.02em] text-platinum">
+            Kota pengunjung
+          </h2>
+          <p className="mt-1 max-w-[680px] text-micro text-steel">
+            Untuk menentukan lokasi target iklan: kota mana yang paling banyak datang dan paling banyak menghubungi. Perkiraan dari alamat IP;
+            pengguna data seluler kadang terbaca di kota pusat operator (mis. Jakarta).
+          </p>
+        </div>
+        <span className="dash-label">{since ? `tercatat sejak ${since}` : "mulai tercatat dari kunjungan berikutnya"}</span>
+      </div>
+      {geo.cities.length === 0 ? (
+        <p className="mt-5 text-micro text-steel">Belum ada data lokasi. Angka muncul begitu ada pengunjung baru di web live.</p>
+      ) : (
+        <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-12">
+          <div className="lg:col-span-8">
+            <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto_auto] gap-x-3 text-[11px]">
+              <span className="dash-label">Kota</span>
+              <span className="dash-label w-14 text-right">Orang</span>
+              <span className="dash-label w-14 text-right">Dari iklan</span>
+              <span className="dash-label w-12 text-right">Leads</span>
+              <span className="dash-label w-12 text-right">Konv.</span>
+            </div>
+            <ul className="mt-2">
+              {geo.cities.map((c: GeoRow) => (
+                <li key={`${c.name}-${c.region}`} className="border-t border-hairline py-2">
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto_auto] items-center gap-x-3 text-micro">
+                    <span className="truncate text-platinum">
+                      {c.name}
+                      {c.region && <span className="text-steel"> · {PROVINCE[c.region] ?? c.region}</span>}
+                    </span>
+                    <span className="tnum w-14 text-right text-platinum">{fmt(c.visitors)}</span>
+                    <span className="tnum w-14 text-right text-steel">{fmt(c.meta)}</span>
+                    <span className="tnum w-12 text-right text-platinum">{fmt(c.leads)}</span>
+                    <span className="tnum w-12 text-right text-steel">{pctLabel(pct(c.leads, c.visitors))}</span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 rounded-full bg-panel">
+                    <div className="h-full rounded-full bg-[var(--viz-1)]" style={{ width: `${Math.max(2, (c.visitors / max) * 100)}%` }} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="lg:col-span-4">
+            <p className="dash-label">Provinsi</p>
+            <ul className="mt-3 grid gap-3">
+              {geo.regions.map((r) => (
+                <li key={r.name}>
+                  <div className="flex items-baseline justify-between gap-3 text-micro">
+                    <span className="truncate text-platinum">{PROVINCE[r.name] ?? r.name}</span>
+                    <span className="tnum shrink-0 text-steel">
+                      <b className="text-platinum">{pctLabel(pct(r.visitors, total))}</b> · {fmt(r.leads)} lead
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-2 rounded-full bg-panel">
+                    <div className="h-full rounded-full bg-[var(--viz-3)]" style={{ width: `${Math.max(2, pct(r.visitors, total))}%` }} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {geo.unknown > 0 && <p className="mt-3 text-[11.5px] text-steel">{fmt(geo.unknown)} orang tanpa data lokasi.</p>}
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -478,14 +595,14 @@ function Bars({
 
 function Funnel({ f }: { f: Report["funnel"] }) {
   const steps = [
-    { label: "Berkunjung", value: f.sessions },
+    { label: "Berkunjung", value: f.visitors },
     { label: "Membuka detail mobil", value: f.viewed },
     { label: "Menghubungi (WA/telepon)", value: f.contacted },
   ];
   return (
     <ol className="mt-4 grid gap-3">
       {steps.map((s, i) => {
-        const w = pct(s.value, f.sessions || 1);
+        const w = pct(s.value, f.visitors || 1);
         return (
           <li key={s.label}>
             <div className="flex items-baseline justify-between text-micro">

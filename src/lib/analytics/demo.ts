@@ -51,44 +51,61 @@ export async function demoReport(range: Range): Promise<Report> {
       sessions: { now: sessions, prev: Math.round(sessions * 0.86) },
       visitors: { now: Math.round(sessions * 0.81), prev: Math.round(sessions * 0.7) },
       leads: { now: leads, prev: Math.round(leads * 0.78) },
-      leadSessions: { now: Math.round(leads * 0.85), prev: Math.round(leads * 0.66) },
       wa: Math.round(leads * 0.88),
       tel: leads - Math.round(leads * 0.88),
-      metaSessions: { now: meta, prev: Math.round(meta * 0.8) },
+      clicks: Math.round(leads * 1.6),
+      junk: Math.round(leads * 0.35),
+      metaVisitors: { now: Math.round(meta * 0.85), prev: Math.round(meta * 0.7) },
       metaLeads: { now: Math.round(leads * 0.64), prev: Math.round(leads * 0.5) },
-      metaLeadSessions: { now: Math.round(leads * 0.56), prev: Math.round(leads * 0.44) },
     },
     daily,
     channels: [
-      { channel: "meta_ads", sessions: meta, leadSessions: Math.round(leads * 0.56) },
-      { channel: "direct", sessions: Math.round(sessions * 0.17), leadSessions: Math.round(leads * 0.14) },
-      { channel: "google", sessions: Math.round(sessions * 0.11), leadSessions: Math.round(leads * 0.1) },
-      { channel: "meta_organic", sessions: Math.round(sessions * 0.09), leadSessions: Math.round(leads * 0.07) },
-      { channel: "other", sessions: Math.round(sessions * 0.04), leadSessions: Math.round(leads * 0.02) },
+      { channel: "meta_ads", visitors: meta, leads: Math.round(leads * 0.56) },
+      { channel: "direct", visitors: Math.round(sessions * 0.17), leads: Math.round(leads * 0.14) },
+      { channel: "google", visitors: Math.round(sessions * 0.11), leads: Math.round(leads * 0.1) },
+      { channel: "meta_organic", visitors: Math.round(sessions * 0.09), leads: Math.round(leads * 0.07) },
+      { channel: "other", visitors: Math.round(sessions * 0.04), leads: Math.round(leads * 0.02) },
     ],
     meta: {
       platforms: [
-        { name: "instagram", sessions: Math.round(meta * 0.63), leads: Math.round(leads * 0.4) },
-        { name: "facebook", sessions: Math.round(meta * 0.34), leads: Math.round(leads * 0.22) },
-        { name: "messenger", sessions: Math.round(meta * 0.03), leads: Math.round(leads * 0.02) },
+        { name: "instagram", visitors: Math.round(meta * 0.63), leads: Math.round(leads * 0.4), junk: 0 },
+        { name: "facebook", visitors: Math.round(meta * 0.34), leads: Math.round(leads * 0.22), junk: 0 },
+        { name: "messenger", visitors: Math.round(meta * 0.03), leads: Math.round(leads * 0.02), junk: 0 },
       ],
       campaigns: [
-        { name: "Stok SUV Desember", sessions: Math.round(meta * 0.46), leads: Math.round(leads * 0.31) },
-        { name: "Retargeting Pengunjung", sessions: Math.round(meta * 0.28), leads: Math.round(leads * 0.2) },
-        { name: "MPV Keluarga", sessions: Math.round(meta * 0.18), leads: Math.round(leads * 0.09) },
-        { name: "Brand Awareness Bandung", sessions: Math.round(meta * 0.08), leads: Math.round(leads * 0.02) },
+        { name: "Stok SUV Desember", visitors: Math.round(meta * 0.46), leads: Math.round(leads * 0.31), junk: 0 },
+        { name: "Retargeting Pengunjung", visitors: Math.round(meta * 0.28), leads: Math.round(leads * 0.2), junk: 0 },
+        { name: "MPV Keluarga", visitors: Math.round(meta * 0.18), leads: Math.round(leads * 0.09), junk: 0 },
+        { name: "Brand Awareness Bandung", visitors: Math.round(meta * 0.08), leads: Math.round(leads * 0.02), junk: 0 },
       ],
       ads: [
-        { name: "Reels Pajero Sport", sessions: Math.round(meta * 0.3), leads: Math.round(leads * 0.2) },
-        { name: "Carousel 10 SUV", sessions: Math.round(meta * 0.22), leads: Math.round(leads * 0.14) },
-        { name: "Story Vellfire", sessions: Math.round(meta * 0.16), leads: Math.round(leads * 0.1) },
-        { name: "Foto Showroom", sessions: Math.round(meta * 0.1), leads: Math.round(leads * 0.04) },
+        { name: "Reels Pajero Sport", visitors: Math.round(meta * 0.3), leads: Math.round(leads * 0.2), junk: 0 },
+        { name: "Carousel 10 SUV", visitors: Math.round(meta * 0.22), leads: Math.round(leads * 0.14), junk: 0 },
+        { name: "Story Vellfire", visitors: Math.round(meta * 0.16), leads: Math.round(leads * 0.1), junk: 0 },
+        { name: "Foto Showroom", visitors: Math.round(meta * 0.1), leads: Math.round(leads * 0.04), junk: 0 },
       ],
       adsets: [
-        { name: "Bandung 25-45", sessions: Math.round(meta * 0.55), leads: Math.round(leads * 0.36) },
-        { name: "Jabar Minat Otomotif", sessions: Math.round(meta * 0.45), leads: Math.round(leads * 0.26) },
+        { name: "Bandung 25-45", visitors: Math.round(meta * 0.55), leads: Math.round(leads * 0.36), junk: 0 },
+        { name: "Jabar Minat Otomotif", visitors: Math.round(meta * 0.45), leads: Math.round(leads * 0.26), junk: 0 },
       ],
       untagged: Math.round(sessions * 0.02),
+    },
+    geo: {
+      since: new Date(today.getTime() - 20 * 864e5).toISOString(),
+      cities: [
+        ["Bandung", "JB", 0.38, 0.11], ["Jakarta", "JK", 0.2, 0.05], ["Bekasi", "JB", 0.09, 0.06], ["Tangerang", "BT", 0.08, 0.05],
+        ["Cimahi", "JB", 0.05, 0.12], ["Garut", "JB", 0.04, 0.09], ["Bogor", "JB", 0.03, 0.04], ["Depok", "JB", 0.03, 0.04],
+      ].map(([name, region, share, cr]) => {
+        const v = Math.round(sessions * 0.8 * (share as number));
+        return { name: name as string, region: region as string, visitors: v, meta: Math.round(v * 0.7), leads: Math.round(v * (cr as number)) };
+      }),
+      regions: [
+        ["JB", 0.62, 0.09], ["JK", 0.2, 0.05], ["BT", 0.1, 0.05], ["JT", 0.04, 0.03],
+      ].map(([name, share, cr]) => {
+        const v = Math.round(sessions * 0.8 * (share as number));
+        return { name: name as string, region: null, visitors: v, meta: Math.round(v * 0.7), leads: Math.round(v * (cr as number)) };
+      }),
+      unknown: Math.round(sessions * 0.01),
     },
     cars,
     buttons: [
@@ -118,7 +135,7 @@ export async function demoReport(range: Range): Promise<Report> {
       { device: "desktop", sessions: Math.round(sessions * 0.12) },
       { device: "tablet", sessions: Math.round(sessions * 0.02) },
     ],
-    funnel: { sessions, viewed: Math.round(sessions * 0.58), contacted: Math.round(leads * 0.85) },
+    funnel: { visitors: Math.round(sessions * 0.81), viewed: Math.round(sessions * 0.5), contacted: leads },
     recent: cars.slice(0, 6).map((c, i) => ({
       ts: new Date(today.getTime() - i * 2.7 * 3600e3).toISOString(),
       type: i % 4 === 3 ? "tel_click" : "wa_click",

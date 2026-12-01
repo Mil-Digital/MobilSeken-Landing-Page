@@ -31,7 +31,7 @@ export default function Privacy() {
             <p>
               Kami tidak meminta kamu mengisi formulir. Saat kamu membuka situs ini, kami dan mitra iklan kami dapat mencatat
               data teknis: halaman yang dilihat, mobil yang dibuka, tombol yang ditekan (misalnya WhatsApp atau telepon),
-              alamat IP, jenis perangkat dan peramban, serta parameter kampanye iklan (UTM, fbclid).
+              alamat IP (kami pakai untuk memperkirakan kota dan tidak kami simpan), jenis perangkat dan peramban, serta parameter kampanye iklan (UTM, fbclid).
             </p>
           </section>
           <section className="flow-reveal">

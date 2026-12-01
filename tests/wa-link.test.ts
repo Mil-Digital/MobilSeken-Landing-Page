@@ -18,3 +18,28 @@ describe("link WhatsApp", () => {
       expect(isWhatsAppLink(h), h).toBe(false);
   });
 });
+
+import { isJunkLead, MIN_DWELL_MS, REPEAT_MS } from "../src/lib/track";
+
+describe("klik lead yang diabaikan", () => {
+  const now = 1_800_000_000_000;
+  it("terlalu cepat setelah halaman tampil", () => {
+    expect(isJunkLead(400, undefined, now)).toBe(true);
+    expect(isJunkLead(MIN_DWELL_MS, undefined, now)).toBe(false);
+  });
+  it("ulangan untuk mobil yang sama dalam 24 jam", () => {
+    expect(isJunkLead(5000, now - 60_000, now)).toBe(true);
+    expect(isJunkLead(5000, now - REPEAT_MS - 1, now)).toBe(false);
+  });
+});
+
+import { cleanUtm } from "../src/lib/analytics/utm";
+
+describe("parameter iklan ter-encode dua kali", () => {
+  it("dirapikan tanpa merusak nama dengan +", () => {
+    expect(cleanUtm("NV+%7C+Leads+-+Website+%7C+Mobil+Seken+%7C+ABO")).toBe("NV | Leads - Website | Mobil Seken | ABO");
+    expect(cleanUtm("NV | Garasi Cici | SUV | Adv+ | 24-55")).toBe("NV | Garasi Cici | SUV | Adv+ | 24-55");
+    expect(cleanUtm("NV+%7C+Garasi+Cici+%7C+SUV+%7C+Adv%2B+%7C+24-55")).toBe("NV | Garasi Cici | SUV | Adv+ | 24-55");
+    expect(cleanUtm(null)).toBeNull();
+  });
+});

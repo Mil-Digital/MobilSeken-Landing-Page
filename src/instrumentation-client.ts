@@ -1,5 +1,5 @@
 // Dijalankan Next.js sebelum halaman interaktif: pasang tracker pengunjung (lihat src/lib/track.ts).
-import { carFromPath, installClickTracking, track } from "@/lib/track";
+import { carFromPath, installClickTracking, markShown, track } from "@/lib/track";
 
 try {
   installClickTracking();
@@ -23,6 +23,7 @@ export function onRouterTransitionStart(url: string) {
     const fire = () => {
       if (lastPath !== path) return; // sudah pindah lagi sebelum sampai
       if (location.pathname !== path && performance.now() - started < 4000) return void requestAnimationFrame(fire);
+      markShown();
       track("page_view", { path, car: carFromPath(path), nav: true });
     };
     fire();

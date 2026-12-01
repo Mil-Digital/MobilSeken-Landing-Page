@@ -97,6 +97,49 @@ type TrackOpts = {
   ids?: string[];
 };
 
+const LEADS: EventType[] = ["wa_click", "tel_click"];
+/** Klik lead lebih cepat dari ini setelah halaman tampil = kemungkinan tersentuh tidak sengaja. */
+export const MIN_DWELL_MS = 1500;
+/** Klik lead ulang untuk mobil & tombol yang sama dalam jangka ini tidak dihitung lagi. */
+export const REPEAT_MS = 24 * 3600e3;
+
+let shownAt = 0;
+/** Dipanggil saat pindah halaman di dalam situs: patokan "berapa lama halaman sudah tampil". */
+export function markShown() {
+  shownAt = typeof performance !== "undefined" ? performance.now() : 0;
+}
+
+/**
+ * Klik WA/telepon yang tidak dihitung sebagai lead (tetap dicatat, ditandai):
+ * terlalu cepat setelah halaman tampil, atau ulangan untuk mobil yang sama dalam 24 jam.
+ */
+export function isJunkLead(dwellMs: number, lastCountedAt: number | undefined, now: number): boolean {
+  if (dwellMs < MIN_DWELL_MS) return true;
+  return lastCountedAt !== undefined && now - lastCountedAt < REPEAT_MS;
+}
+
+function leadQuality(type: EventType, car: string | null): boolean {
+  const key = `${type}:${car ?? "-"}`;
+  const now = Date.now();
+  let seen: Record<string, number> = {};
+  try {
+    seen = JSON.parse(localStorage.getItem("ms_lead") ?? "{}") as Record<string, number>;
+  } catch {
+    /* penyimpanan diblokir */
+  }
+  const junk = isJunkLead(performance.now() - shownAt, seen[key], now);
+  if (!junk) {
+    seen[key] = now;
+    for (const k of Object.keys(seen)) if (now - seen[k] > REPEAT_MS) delete seen[k];
+    try {
+      localStorage.setItem("ms_lead", JSON.stringify(seen));
+    } catch {
+      /* abaikan */
+    }
+  }
+  return junk;
+}
+
 export function track(type: EventType, opts: TrackOpts = {}) {
   if (typeof window === "undefined" || trackingDisabled()) return;
   const path = opts.path ?? location.pathname;
@@ -104,8 +147,10 @@ export function track(type: EventType, opts: TrackOpts = {}) {
   const v = store("local", "ms_v", rid);
   // Id event dipakai bersama Pixel (browser) dan Conversions API (server) supaya Meta tidak menghitung dobel.
   const e = rid();
+  // Klik ganda / tidak sengaja tetap dicatat (ditandai) tetapi tidak dikirim ke Meta, supaya optimasi iklan bersih.
+  const junk = LEADS.includes(type) ? leadQuality(type, car) : false;
   try {
-    pixelTrack(metaEventsFor({ type, eventId: e, car, path, nav: opts.nav, label: opts.label, ids: opts.ids }), v);
+    if (!junk) pixelTrack(metaEventsFor({ type, eventId: e, car, path, nav: opts.nav, label: opts.label, ids: opts.ids }), v);
   } catch {
     /* Pixel tidak boleh mengganggu situs */
   }
@@ -120,6 +165,7 @@ export function track(type: EventType, opts: TrackOpts = {}) {
     nav: opts.nav || undefined,
     ids: opts.ids?.length ? opts.ids.slice(0, 10) : undefined,
     t: metaTestCode(),
+    j: junk || undefined,
     a: attribution(),
   });
   try {
