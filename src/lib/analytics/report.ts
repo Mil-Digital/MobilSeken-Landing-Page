@@ -14,9 +14,10 @@ export const RANGES = [7, 30, 90] as const;
 export type Range = (typeof RANGES)[number];
 
 export type Delta = { now: number; prev: number };
-/** visitors = orang; leads = orang yang menghubungi (klik sah); junk = klik WA/telepon yang diabaikan. */
-export type NamedRow = { name: string; visitors: number; leads: number; junk: number };
-export type GeoRow = { name: string; region: string | null; visitors: number; meta: number; leads: number };
+/** visitors = orang; clicks = klik WA/telepon sah (setara "Website Contacts" Meta); leads = orang yang klik; junk = klik diabaikan. */
+export type NamedRow = { name: string; visitors: number; clicks: number; leads: number; junk: number };
+/** visitors = orang; meta = orang dari iklan; clicks = klik WA/telepon sah (setara "Website Contacts" Meta); leads = orang yang klik. */
+export type GeoRow = { name: string; region: string | null; visitors: number; meta: number; clicks: number; leads: number };
 
 export type Report = {
   range: Range;
@@ -123,14 +124,16 @@ export async function getReport(range: Range): Promise<Report> {
       sql`select min(ts) as first_ts from events`,
       readStoredCars(),
       sql`
-        select city as name, max(region) as region, count(distinct visitor) visitors,
+        select city as name, region, count(distinct visitor) visitors,
           count(distinct visitor) filter (where channel = 'meta_ads') meta,
+          count(*) filter (where type = any(${LEAD}) and not junk) clicks,
           count(distinct visitor) filter (where type = any(${LEAD}) and not junk) leads
         from events where ts >= now() - make_interval(days => ${r}) and city is not null
-        group by city order by 3 desc limit 15`,
+        group by city, region order by 3 desc limit 15`,
       sql`
         select region as name, count(distinct visitor) visitors,
           count(distinct visitor) filter (where channel = 'meta_ads') meta,
+          count(*) filter (where type = any(${LEAD}) and not junk) clicks,
           count(distinct visitor) filter (where type = any(${LEAD}) and not junk) leads
         from events where ts >= now() - make_interval(days => ${r}) and region is not null
         group by region order by 2 desc limit 10`,
@@ -203,6 +206,7 @@ const geoRow = (x: Record<string, unknown>): GeoRow => ({
   region: (x.region as string) ?? null,
   visitors: n(x.visitors),
   meta: n(x.meta),
+  clicks: n(x.clicks),
   leads: n(x.leads),
 });
 
@@ -210,13 +214,14 @@ const geoRow = (x: Record<string, unknown>): GeoRow => ({
 async function named(sql: NeonQueryFunction<false, false>, r: number, expr: string, where: string): Promise<NamedRow[]> {
   const rows = (await sql.query(
     `select ${expr} as name, count(distinct visitor) visitors,
+       count(*) filter (where type = any($2) and not junk) clicks,
        count(distinct visitor) filter (where type = any($2) and not junk) leads,
        count(*) filter (where type = any($2) and junk) junk
      from events where ts >= now() - make_interval(days => $1) and ${where}
      group by 1 order by 2 desc limit 8`,
     [r, LEAD],
   )) as Record<string, unknown>[];
-  return rows.map((x) => ({ name: String(x.name), visitors: n(x.visitors), leads: n(x.leads), junk: n(x.junk) }));
+  return rows.map((x) => ({ name: String(x.name), visitors: n(x.visitors), clicks: n(x.clicks), leads: n(x.leads), junk: n(x.junk) }));
 }
 
 export function emptyReport(range: Range): Report {

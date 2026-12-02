@@ -433,17 +433,26 @@ function Stat({ label, value, d, points }: { label: string; value: string; d: De
 }
 
 function NamedTable({ title, rows, showJunk }: { title: string; rows: NamedRow[]; showJunk?: boolean }) {
-  const cols = showJunk ? "grid-cols-[1fr_auto_auto_auto_auto]" : "grid-cols-[1fr_auto_auto_auto]";
+  // HP: nama di baris sendiri, angka di bawahnya (kolom sama lebar). Layar lebar: satu baris.
+  const cols = showJunk
+    ? "grid-cols-5 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto_auto]"
+    : "grid-cols-4 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto]";
   return (
     <div className="dash-inset p-4">
-      <div className={`grid ${cols} gap-x-3 text-[11px]`}>
-        <span className="dash-label">{title}</span>
+      <div className={`grid ${cols} gap-x-3 gap-y-1 text-[11px]`}>
+        <span className="dash-label col-span-full sm:col-span-1">{title}</span>
         <span className="dash-label text-right">Orang</span>
-        <span className="dash-label text-right">Leads</span>
-        <span className="dash-label w-12 text-right">Konv.</span>
+        <span className="dash-label text-right" title="Klik WhatsApp/telepon yang sah (setara Website Contacts di Meta)">
+          Klik kontak
+        </span>
+        <span className="dash-label text-right" title="Orang yang menekan WhatsApp/telepon">
+          Leads
+        </span>
+        <span className="dash-label text-right sm:w-12">Konv.</span>
         {showJunk && (
-          <span className="dash-label w-16 text-right" title="Klik WA/telepon yang diabaikan: ganda atau terlalu cepat">
-            Diabaikan
+          <span className="dash-label text-right sm:w-16" title="Klik WA/telepon yang diabaikan: ganda atau terlalu cepat">
+            <span className="sm:hidden">Abai</span>
+            <span className="hidden sm:inline">Diabaikan</span>
           </span>
         )}
       </div>
@@ -452,14 +461,15 @@ function NamedTable({ title, rows, showJunk }: { title: string; rows: NamedRow[]
       ) : (
         <ul className="mt-2">
           {rows.map((r) => (
-            <li key={r.name} className={`grid ${cols} items-center gap-x-3 border-t border-hairline py-2 text-micro`}>
-              <span className="truncate text-platinum" title={r.name}>
+            <li key={r.name} className={`grid ${cols} items-center gap-x-3 gap-y-1 border-t border-hairline py-2 text-micro`}>
+              <span className="col-span-full truncate text-platinum sm:col-span-1" title={r.name}>
                 {r.name}
               </span>
               <span className="tnum text-right text-steel">{fmt(r.visitors)}</span>
+              <span className="tnum text-right text-steel">{fmt(r.clicks)}</span>
               <span className="tnum text-right text-platinum">{fmt(r.leads)}</span>
-              <span className="tnum w-12 text-right text-steel">{pctLabel(pct(r.leads, r.visitors))}</span>
-              {showJunk && <span className="tnum w-16 text-right text-steel">{r.junk > 0 ? `${fmt(r.junk)} klik` : "—"}</span>}
+              <span className="tnum text-right text-steel sm:w-12">{pctLabel(pct(r.leads, r.visitors))}</span>
+              {showJunk && <span className="tnum text-right text-steel sm:w-16">{r.junk > 0 ? `${fmt(r.junk)} klik` : "—"}</span>}
             </li>
           ))}
         </ul>
@@ -499,9 +509,10 @@ function GeoSection({ geo }: { geo: Report["geo"] }) {
           <h2 id="geo-title" className="text-[20px] font-semibold tracking-[-0.02em] text-platinum">
             Kota pengunjung
           </h2>
-          <p className="mt-1 max-w-[680px] text-micro text-steel">
-            Untuk menentukan lokasi target iklan: kota mana yang paling banyak datang dan paling banyak menghubungi. Perkiraan dari alamat IP;
-            pengguna data seluler kadang terbaca di kota pusat operator (mis. Jakarta).
+          <p className="mt-1 max-w-[720px] text-micro text-steel">
+            Perkiraan dari alamat IP. <b className="text-platinum">Kurang akurat untuk pengguna data seluler</b>: operator seluler
+            menyalurkan internet lewat kota pusat (Jakarta, Surabaya, Medan, Makassar, dll.), jadi orang Bandung bisa terbaca di kota lain.
+            Untuk keputusan lokasi target iklan, pakai Ads Manager → Breakdown → By delivery → Region (lokasi dari Meta sendiri).
           </p>
         </div>
         <span className="dash-label">{since ? `tercatat sejak ${since}` : "mulai tercatat dari kunjungan berikutnya"}</span>
@@ -511,25 +522,35 @@ function GeoSection({ geo }: { geo: Report["geo"] }) {
       ) : (
         <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-12">
           <div className="lg:col-span-8">
-            <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto_auto] gap-x-3 text-[11px]">
-              <span className="dash-label">Kota</span>
-              <span className="dash-label w-14 text-right">Orang</span>
-              <span className="dash-label w-14 text-right">Dari iklan</span>
-              <span className="dash-label w-12 text-right">Leads</span>
-              <span className="dash-label w-12 text-right">Konv.</span>
+            <div className="grid grid-cols-5 gap-x-3 gap-y-1 text-[11px] sm:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto_auto]">
+              <span className="dash-label col-span-full sm:col-span-1">Kota</span>
+              <span className="dash-label text-right sm:w-12">Orang</span>
+              <span className="dash-label text-right sm:w-12" title="Orang yang datang dari klik iklan Meta">
+                Dari iklan
+              </span>
+              <span className="dash-label text-right sm:w-12" title="Jumlah klik WhatsApp/telepon yang sah (setara Website Contacts di Meta)">
+                Klik kontak
+              </span>
+              <span className="dash-label text-right sm:w-12" title="Orang yang menekan WhatsApp/telepon">
+                Leads
+              </span>
+              <span className="dash-label text-right sm:w-12" title="Leads ÷ orang">
+                Konv.
+              </span>
             </div>
             <ul className="mt-2">
               {geo.cities.map((c: GeoRow) => (
                 <li key={`${c.name}-${c.region}`} className="border-t border-hairline py-2">
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto_auto] items-center gap-x-3 text-micro">
-                    <span className="truncate text-platinum">
+                  <div className="grid grid-cols-5 items-center gap-x-3 gap-y-1 text-micro sm:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto_auto]">
+                    <span className="col-span-full truncate text-platinum sm:col-span-1">
                       {c.name}
                       {c.region && <span className="text-steel"> · {PROVINCE[c.region] ?? c.region}</span>}
                     </span>
-                    <span className="tnum w-14 text-right text-platinum">{fmt(c.visitors)}</span>
-                    <span className="tnum w-14 text-right text-steel">{fmt(c.meta)}</span>
-                    <span className="tnum w-12 text-right text-platinum">{fmt(c.leads)}</span>
-                    <span className="tnum w-12 text-right text-steel">{pctLabel(pct(c.leads, c.visitors))}</span>
+                    <span className="tnum text-right text-platinum sm:w-12">{fmt(c.visitors)}</span>
+                    <span className="tnum text-right text-steel sm:w-12">{fmt(c.meta)}</span>
+                    <span className="tnum text-right text-steel sm:w-12">{fmt(c.clicks)}</span>
+                    <span className="tnum text-right text-platinum sm:w-12">{fmt(c.leads)}</span>
+                    <span className="tnum text-right text-steel sm:w-12">{pctLabel(pct(c.leads, c.visitors))}</span>
                   </div>
                   <div className="mt-1.5 h-1.5 rounded-full bg-panel">
                     <div className="h-full rounded-full bg-[var(--viz-1)]" style={{ width: `${Math.max(2, (c.visitors / max) * 100)}%` }} />
@@ -546,7 +567,7 @@ function GeoSection({ geo }: { geo: Report["geo"] }) {
                   <div className="flex items-baseline justify-between gap-3 text-micro">
                     <span className="truncate text-platinum">{PROVINCE[r.name] ?? r.name}</span>
                     <span className="tnum shrink-0 text-steel">
-                      <b className="text-platinum">{pctLabel(pct(r.visitors, total))}</b> · {fmt(r.leads)} lead
+                      <b className="text-platinum">{pctLabel(pct(r.visitors, total))}</b> · {fmt(r.clicks)} klik · {fmt(r.leads)} lead
                     </span>
                   </div>
                   <div className="mt-1.5 h-2 rounded-full bg-panel">
