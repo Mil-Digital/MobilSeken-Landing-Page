@@ -202,30 +202,24 @@ async function Dashboard({ searchParams }: { searchParams: Search }) {
             <h2 id="meta-title" className="text-[20px] font-semibold tracking-[-0.02em] text-platinum">
               Iklan Meta
             </h2>
-            <span className="dash-label">angka = orang</span>
           </div>
           <div className="mt-5 grid grid-cols-3 gap-3">
             <Stat label="Pengunjung dari iklan" value={fmt(t.metaVisitors.now)} d={t.metaVisitors} />
             <Stat label="Leads dari iklan" value={fmt(t.metaLeads.now)} d={t.metaLeads} />
             <Stat label="Konversi iklan" value={pctLabel(metaConv)} d={{ now: metaConv, prev: metaConvPrev }} points />
           </div>
-          <div className="mt-6">
+          <MetricLegend />
+          <div className="mt-4 grid gap-4">
             <NamedTable
               title="Penempatan (placement)"
               rows={report.meta.platforms.map((p) => ({ ...p, name: PLATFORM[p.name] ?? p.name }))}
               showJunk
             />
             <PlacementNote rows={report.meta.platforms} />
+            <NamedTable title="Kampanye" rows={report.meta.campaigns} short />
+            {report.meta.adsets.length > 0 && <NamedTable title="Ad set" rows={report.meta.adsets} short />}
+            <NamedTable title="Iklan" rows={report.meta.ads} short />
           </div>
-          <div className="mt-4 grid gap-4 md:grid-cols-2">
-            <NamedTable title="Kampanye" rows={report.meta.campaigns} />
-            <NamedTable title="Iklan" rows={report.meta.ads} />
-          </div>
-          {report.meta.adsets.length > 0 && (
-            <div className="mt-4">
-              <NamedTable title="Ad set" rows={report.meta.adsets} />
-            </div>
-          )}
           {report.meta.untagged > 0 && (
             <p className="mt-4 rounded-[12px] bg-[rgb(201_133_0/0.12)] px-3 py-2 text-micro text-platinum">
               {fmt(report.meta.untagged)} kunjungan dari Meta datang tanpa parameter UTM, jadi terhitung organik. Pasang parameter di bawah pada semua iklan.
@@ -432,49 +426,111 @@ function Stat({ label, value, d, points }: { label: string; value: string; d: De
   );
 }
 
-function NamedTable({ title, rows, showJunk }: { title: string; rows: NamedRow[]; showJunk?: boolean }) {
-  // HP: nama di baris sendiri, angka di bawahnya (kolom sama lebar). Layar lebar: satu baris.
-  const cols = showJunk
-    ? "grid-cols-5 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto_auto]"
-    : "grid-cols-4 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto]";
+// ── Tabel angka: kolom berukuran tetap supaya sejajar di semua baris; di HP nama di baris sendiri. ──
+
+const GRID: Record<4 | 5, string> = {
+  4: "grid-cols-4 sm:grid-cols-[minmax(0,1fr)_repeat(4,5.5rem)]",
+  5: "grid-cols-5 sm:grid-cols-[minmax(0,1fr)_repeat(5,5.5rem)]",
+};
+
+/** m = label singkat untuk HP (kolom sempit). */
+type Col = { label: string; m: string; hint: string };
+type Cell = { v: string; strong?: boolean };
+type MetricRow = { key: string; name: string; full?: string; sub?: string; cells: Cell[]; bar?: number };
+
+const COL = {
+  visitors: { label: "Pengunjung", m: "Orang", hint: "Orang yang membuka website (1 orang dihitung sekali)" },
+  fromAds: { label: "Dari iklan", m: "Iklan", hint: "Pengunjung yang datang karena klik iklan Meta" },
+  clicks: { label: "Klik WA/Telp", m: "Klik", hint: "Jumlah klik WhatsApp/telepon yang sah; setara Website Contacts di Meta" },
+  leads: { label: "Leads", m: "Leads", hint: "Orang yang menekan WhatsApp/telepon (1 orang dihitung sekali)" },
+  conv: { label: "Konversi", m: "Konv.", hint: "Leads ÷ pengunjung" },
+  junk: { label: "Klik diabaikan", m: "Abai", hint: "Klik ganda untuk mobil yang sama dalam 24 jam, atau < 1,5 detik setelah halaman tampil" },
+} satisfies Record<string, Col>;
+
+function MetricTable({ title, cols, rows, empty = "Belum ada data." }: { title: string; cols: Col[]; rows: MetricRow[]; empty?: string }) {
+  const grid = GRID[cols.length as 4 | 5];
   return (
     <div className="dash-inset p-4">
-      <div className={`grid ${cols} gap-x-3 gap-y-1 text-[11px]`}>
-        <span className="dash-label col-span-full sm:col-span-1">{title}</span>
-        <span className="dash-label text-right">Orang</span>
-        <span className="dash-label text-right" title="Klik WhatsApp/telepon yang sah (setara Website Contacts di Meta)">
-          Klik kontak
-        </span>
-        <span className="dash-label text-right" title="Orang yang menekan WhatsApp/telepon">
-          Leads
-        </span>
-        <span className="dash-label text-right sm:w-12">Konv.</span>
-        {showJunk && (
-          <span className="dash-label text-right sm:w-16" title="Klik WA/telepon yang diabaikan: ganda atau terlalu cepat">
-            <span className="sm:hidden">Abai</span>
-            <span className="hidden sm:inline">Diabaikan</span>
+      <div className={`grid ${grid} items-end gap-x-3 gap-y-2 pb-2`}>
+        <span className="col-span-full text-[13px] font-semibold text-platinum sm:col-span-1">{title}</span>
+        {cols.map((c) => (
+          <span key={c.label} title={c.hint} className="dash-label text-right text-[10px] leading-[1.25] whitespace-normal">
+            <span className="sm:hidden">{c.m}</span>
+            <span className="hidden sm:inline">{c.label}</span>
           </span>
-        )}
+        ))}
       </div>
       {rows.length === 0 ? (
-        <p className="mt-3 text-micro text-steel">Belum ada data.</p>
+        <p className="border-t border-hairline pt-3 text-micro text-steel">{empty}</p>
       ) : (
-        <ul className="mt-2">
+        <ul>
           {rows.map((r) => (
-            <li key={r.name} className={`grid ${cols} items-center gap-x-3 gap-y-1 border-t border-hairline py-2 text-micro`}>
-              <span className="col-span-full truncate text-platinum sm:col-span-1" title={r.name}>
-                {r.name}
-              </span>
-              <span className="tnum text-right text-steel">{fmt(r.visitors)}</span>
-              <span className="tnum text-right text-steel">{fmt(r.clicks)}</span>
-              <span className="tnum text-right text-platinum">{fmt(r.leads)}</span>
-              <span className="tnum text-right text-steel sm:w-12">{pctLabel(pct(r.leads, r.visitors))}</span>
-              {showJunk && <span className="tnum text-right text-steel sm:w-16">{r.junk > 0 ? `${fmt(r.junk)} klik` : "—"}</span>}
+            <li key={r.key} className="border-t border-hairline py-2.5">
+              <div className={`grid ${grid} items-baseline gap-x-3 gap-y-1 text-micro`}>
+                <span className="col-span-full min-w-0 truncate text-platinum sm:col-span-1" title={r.full ?? r.name}>
+                  {r.name}
+                  {r.sub && <span className="text-steel"> · {r.sub}</span>}
+                </span>
+                {r.cells.map((c, i) => (
+                  <span key={i} className={`tnum text-right ${c.strong ? "font-semibold text-platinum" : "text-steel"}`}>
+                    {c.v}
+                  </span>
+                ))}
+              </div>
+              {r.bar !== undefined && (
+                <div className="mt-2 h-1.5 rounded-full bg-panel">
+                  <div className="h-full rounded-full bg-[var(--viz-1)]" style={{ width: `${Math.max(2, r.bar)}%` }} />
+                </div>
+              )}
             </li>
           ))}
         </ul>
       )}
     </div>
+  );
+}
+
+function MetricLegend() {
+  return (
+    <p className="mt-5 rounded-[12px] border border-hairline px-3 py-2.5 text-[12px] leading-relaxed text-steel">
+      <b className="text-platinum">Pengunjung</b> = orang yang membuka website · <b className="text-platinum">Klik WA/Telp</b> = jumlah klik
+      sah (sebanding dengan Website Contacts di Meta) · <b className="text-platinum">Leads</b> = orang yang menekan WA/telepon, 1 orang
+      dihitung sekali · <b className="text-platinum">Konversi</b> = leads ÷ pengunjung.
+    </p>
+  );
+}
+
+/** Buang bagian nama yang sama di semua baris (mis. "NV | Leads - Website | … | ABO") supaya yang berbeda terbaca. */
+function shortNames(names: string[]): string[] {
+  if (names.length < 2) return names;
+  const parts = names.map((n) => n.split("|").map((x) => x.trim()).filter(Boolean));
+  const common = parts[0].filter((seg) => parts.every((p) => p.includes(seg)));
+  return parts.map((p, i) => {
+    const keep = p.filter((seg) => !common.includes(seg));
+    return keep.length ? keep.join(" · ") : names[i];
+  });
+}
+
+function NamedTable({ title, rows, showJunk, short }: { title: string; rows: NamedRow[]; showJunk?: boolean; short?: boolean }) {
+  const names = short ? shortNames(rows.map((r) => r.name)) : rows.map((r) => r.name);
+  const cols = [COL.visitors, COL.clicks, COL.leads, COL.conv, ...(showJunk ? [COL.junk] : [])];
+  return (
+    <MetricTable
+      title={title}
+      cols={cols}
+      rows={rows.map((r, i) => ({
+        key: r.name,
+        name: names[i],
+        full: r.name,
+        cells: [
+          { v: fmt(r.visitors) },
+          { v: fmt(r.clicks) },
+          { v: fmt(r.leads), strong: true },
+          { v: pctLabel(pct(r.leads, r.visitors)), strong: true },
+          ...(showJunk ? [{ v: r.junk > 0 ? fmt(r.junk) : "—" }] : []),
+        ],
+      }))}
+    />
   );
 }
 
@@ -522,42 +578,23 @@ function GeoSection({ geo }: { geo: Report["geo"] }) {
       ) : (
         <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-12">
           <div className="lg:col-span-8">
-            <div className="grid grid-cols-5 gap-x-3 gap-y-1 text-[11px] sm:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto_auto]">
-              <span className="dash-label col-span-full sm:col-span-1">Kota</span>
-              <span className="dash-label text-right sm:w-12">Orang</span>
-              <span className="dash-label text-right sm:w-12" title="Orang yang datang dari klik iklan Meta">
-                Dari iklan
-              </span>
-              <span className="dash-label text-right sm:w-12" title="Jumlah klik WhatsApp/telepon yang sah (setara Website Contacts di Meta)">
-                Klik kontak
-              </span>
-              <span className="dash-label text-right sm:w-12" title="Orang yang menekan WhatsApp/telepon">
-                Leads
-              </span>
-              <span className="dash-label text-right sm:w-12" title="Leads ÷ orang">
-                Konv.
-              </span>
-            </div>
-            <ul className="mt-2">
-              {geo.cities.map((c: GeoRow) => (
-                <li key={`${c.name}-${c.region}`} className="border-t border-hairline py-2">
-                  <div className="grid grid-cols-5 items-center gap-x-3 gap-y-1 text-micro sm:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto_auto]">
-                    <span className="col-span-full truncate text-platinum sm:col-span-1">
-                      {c.name}
-                      {c.region && <span className="text-steel"> · {PROVINCE[c.region] ?? c.region}</span>}
-                    </span>
-                    <span className="tnum text-right text-platinum sm:w-12">{fmt(c.visitors)}</span>
-                    <span className="tnum text-right text-steel sm:w-12">{fmt(c.meta)}</span>
-                    <span className="tnum text-right text-steel sm:w-12">{fmt(c.clicks)}</span>
-                    <span className="tnum text-right text-platinum sm:w-12">{fmt(c.leads)}</span>
-                    <span className="tnum text-right text-steel sm:w-12">{pctLabel(pct(c.leads, c.visitors))}</span>
-                  </div>
-                  <div className="mt-1.5 h-1.5 rounded-full bg-panel">
-                    <div className="h-full rounded-full bg-[var(--viz-1)]" style={{ width: `${Math.max(2, (c.visitors / max) * 100)}%` }} />
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <MetricTable
+              title="Kota"
+              cols={[COL.visitors, COL.fromAds, COL.clicks, COL.leads, COL.conv]}
+              rows={geo.cities.map((c: GeoRow) => ({
+                key: `${c.name}-${c.region}`,
+                name: c.name,
+                sub: c.region ? PROVINCE[c.region] ?? c.region : undefined,
+                cells: [
+                  { v: fmt(c.visitors), strong: true },
+                  { v: fmt(c.meta) },
+                  { v: fmt(c.clicks) },
+                  { v: fmt(c.leads), strong: true },
+                  { v: pctLabel(pct(c.leads, c.visitors)) },
+                ],
+                bar: (c.visitors / max) * 100,
+              }))}
+            />
           </div>
           <div className="lg:col-span-4">
             <p className="dash-label">Provinsi</p>
@@ -567,7 +604,7 @@ function GeoSection({ geo }: { geo: Report["geo"] }) {
                   <div className="flex items-baseline justify-between gap-3 text-micro">
                     <span className="truncate text-platinum">{PROVINCE[r.name] ?? r.name}</span>
                     <span className="tnum shrink-0 text-steel">
-                      <b className="text-platinum">{pctLabel(pct(r.visitors, total))}</b> · {fmt(r.clicks)} klik · {fmt(r.leads)} lead
+                      <b className="text-platinum">{pctLabel(pct(r.visitors, total))}</b> pengunjung · {fmt(r.leads)} leads
                     </span>
                   </div>
                   <div className="mt-1.5 h-2 rounded-full bg-panel">
