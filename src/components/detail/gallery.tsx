@@ -29,6 +29,11 @@ export function Gallery({
   const [viewport, api] = useEmblaCarousel({ loop: false, containScroll: "trimSnaps", watchDrag: !dim, dragThreshold: 4 });
   const strip = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(0);
+  // Hemat kuota foto: foto besar dimuat hanya untuk posisi sekarang ±1; yang pernah dimuat tidak dibuang.
+  const [seen, setSeen] = useState<ReadonlySet<number>>(() => new Set([0, 1]));
+  useEffect(() => {
+    setSeen((prev) => (prev.has(index - 1) && prev.has(index) && prev.has(index + 1) ? prev : new Set([...prev, index - 1, index, index + 1])));
+  }, [index]);
   const [open, setOpen] = useState<number | null>(null);
   const [viewerLoaded, setViewerLoaded] = useState(false);
 
@@ -84,13 +89,17 @@ export function Gallery({
                     track("photo_open", { label: "galeri" });
                   }}
                 >
-                  <CarPhoto
-                    image={img}
-                    alt={i === 0 ? alt : ""}
-                    sizes="(min-width: 1200px) 1120px, 100vw"
-                    hero={i === 0}
-                    imgClassName={dim ? "grayscale-[0.6] brightness-[0.45]" : ""}
-                  />
+                  {seen.has(i) ? (
+                    <CarPhoto
+                      image={img}
+                      alt={i === 0 ? alt : ""}
+                      sizes="(min-width: 1200px) 1120px, 100vw"
+                      hero={i === 0}
+                      imgClassName={dim ? "grayscale-[0.6] brightness-[0.45]" : ""}
+                    />
+                  ) : (
+                    <div aria-hidden className="absolute inset-0 bg-cabin bg-cover bg-center" style={{ backgroundImage: `url(${img.blurDataURL})` }} />
+                  )}
                 </button>
               ))}
             </div>

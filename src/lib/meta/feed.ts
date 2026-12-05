@@ -51,8 +51,9 @@ export function catalogCsv(cars: Car[], origin: string): string {
         price: `${Math.round(c.price)} IDR`,
         link: `${origin}${carPath(c)}`,
         image_link: abs(c.images[0].src, origin),
+        // 4 foto tambahan cukup untuk iklan katalog; lebih banyak hanya menambah unduhan crawler Meta dari Blob.
         additional_image_link: c.images
-          .slice(1, 11)
+          .slice(1, 5)
           .map((i) => abs(i.src, origin))
           .join(","),
         brand: c.brand,

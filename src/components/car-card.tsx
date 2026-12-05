@@ -18,15 +18,21 @@ export function CarCard({ car, eager = false }: { car: CardCar; eager?: boolean 
   const photos = car.images.slice(0, 3);
   const [viewport, api] = useEmblaCarousel({ loop: false, dragFree: false, containScroll: "trimSnaps" });
   const [index, setIndex] = useState(0);
+  // Hemat kuota foto: foto ke-2 dan ke-3 baru dimuat setelah kartu disentuh, diarahkan kursor, atau digeser.
+  const [more, setMore] = useState(false);
+  const wake = () => setMore(true);
   const tiltRef = useRef<HTMLAnchorElement>(null);
   useTilt(tiltRef);
 
   useEffect(() => {
     if (!api) return;
     const on = () => setIndex(api.selectedScrollSnap());
+    const down = () => setMore(true);
     api.on("select", on);
+    api.on("pointerDown", down);
     return () => {
       api.off("select", on);
+      api.off("pointerDown", down);
     };
   }, [api]);
 
@@ -44,16 +50,20 @@ export function CarCard({ car, eager = false }: { car: CardCar; eager?: boolean 
           <div className="p-2.5">
             <ViewTransition name={`car-${car.id}`} share="morph" default="none">
               <div className="reveal-card relative aspect-[4/3] overflow-hidden rounded-[16px] bg-panel">
-                <div ref={viewport} className="reveal-zoom absolute inset-0 overflow-hidden">
+                <div ref={viewport} className="reveal-zoom absolute inset-0 overflow-hidden" onPointerEnter={wake} onTouchStart={wake} onFocus={wake}>
                   <div className="flex h-full touch-pan-y">
                     {photos.map((img, i) => (
                       <div key={img.src} className="relative h-full min-w-0 flex-[0_0_100%]">
-                        <CarPhoto
-                          image={img}
-                          alt={i === 0 ? name : ""}
-                          sizes="(min-width: 1024px) 380px, (min-width: 768px) 50vw, 100vw"
-                          hero={eager && i === 0}
-                        />
+                        {i === 0 || more ? (
+                          <CarPhoto
+                            image={img}
+                            alt={i === 0 ? name : ""}
+                            sizes="(min-width: 1024px) 380px, (min-width: 768px) 50vw, 100vw"
+                            hero={eager && i === 0}
+                          />
+                        ) : (
+                          <div aria-hidden className="absolute inset-0 bg-cabin bg-cover bg-center" style={{ backgroundImage: `url(${img.blurDataURL})` }} />
+                        )}
                       </div>
                     ))}
                   </div>
