@@ -1,8 +1,20 @@
 /* Leads Chat — gaya disalin dari dashboard extension MS Leads Tracker (dashboard/app.css), dibatasi ke .lt
    supaya tidak bocor ke halaman admin lain. Kanvas hangat netral, panel putih membulat, aksen hitam. */
 
-.admin-dark:has(.lt) {
+/* Kanvas terang dilukis oleh .lt sendiri (lapisan tetap di belakang konten), BUKAN lewat .admin-dark:has(.lt):
+   Next.js menyimpan halaman yang pernah dibuka dalam keadaan tersembunyi (display:none), sehingga :has(.lt)
+   ikut aktif di halaman admin lain → latar terang di bawah kartu gelap ("belang"). Halaman tersembunyi tidak
+   melukis ::before, jadi kanvas ini hanya ada saat Leads Chat benar-benar tampil. */
+.admin-dark {
+  isolation: isolate;
+}
+.lt::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
   background: #f1f0ec;
+  pointer-events: none;
 }
 .lt {
   color-scheme: light;
