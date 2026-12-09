@@ -64,7 +64,12 @@ export type Snapshot = {
   coverage: Record<string, { days: Record<string, "full" | "partial">; until: number | null }>;
   syncLog: SyncLogEntry[];
   leads: Lead[];
+  /** v1.2.2+: aturan nama "bukan lead" di extension. */
+  excludeNames?: string[];
+  /** v1.2.2+: perangkat (Chrome) yang mengirim snapshot ini = perangkat utama. */
+  device?: DeviceInfo | null;
 };
+export type DeviceInfo = { id: string; name: string };
 
 export type LeadEdit = { key: string; excluded: boolean | null; day: string | null; at: number };
 

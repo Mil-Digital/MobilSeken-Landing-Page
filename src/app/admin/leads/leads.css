@@ -1821,7 +1821,8 @@
 .lt .guide b {
   color: var(--ink);
 }
-.lt .guide ul {
+.lt .guide ul,
+.lt .guide ol {
   margin: 6px 0;
   padding-left: 20px;
 }

@@ -17,12 +17,15 @@ export type ExtStatus = {
     sources: Record<string, { status: string; error: string | null; added: number }>;
   } | null;
   lastSync: number | null;
-  web: { at: number; ok: boolean; error: string | null; stored: number; applied: number } | null;
+  /** code "other-device" = website menolak kiriman karena Chrome lain adalah perangkat utama (v1.2.2+). */
+  web: { at: number; ok: boolean; error: string | null; stored: number; applied: number; code?: string | null; primary?: { name: string; at: number | null } | null } | null;
   webReady: boolean;
   /** v1.2+: alamat website yang tersambung & 6 karakter terakhir kunci sambungan. */
   webOrigin?: string | null;
   keyTail?: string | null;
   autoSync?: { enabled: boolean; minutes: number; startHour: number; endHour: number };
+  /** v1.2.2+: identitas Chrome ini (acak). Dibandingkan dengan snapshot.device = perangkat utama. */
+  device?: { id: string; name: string } | null;
 };
 
 /** Pengaturan extension (v1.2+, lewat pesan getSettings / saveSettings). Rahasia tidak pernah dikirim balik. */
@@ -71,13 +74,32 @@ function runtime(): ChromeRuntime | null {
   return rt && typeof rt.sendMessage === "function" ? rt : null;
 }
 
-export function extSend<T = { ok: boolean; error?: string }>(msg: Record<string, unknown>, timeout = 4000): Promise<T | null> {
+// Extension yang dipasang "Load unpacked" punya ID berbeda di tiap komputer (bergantung lokasi folder).
+// v1.2.2+ mengumumkan ID-nya ke halaman ini (content/web-bridge.js); versi lama → ID bawaan di atas.
+let foundId: string | null = null;
+let listening = false;
+async function extensionId(): Promise<string> {
+  if (foundId || typeof window === "undefined") return foundId ?? EXTENSION_ID;
+  if (!listening) {
+    listening = true;
+    window.addEventListener("message", (e) => {
+      const d = e.data as { __msl?: string; id?: string } | null;
+      if (e.source === window && d?.__msl === "ext-id" && typeof d.id === "string" && /^[a-p]{32}$/.test(d.id)) foundId = d.id;
+    });
+  }
+  window.postMessage({ __msl: "ext-hello" }, location.origin);
+  for (let i = 0; i < 8 && !foundId; i++) await new Promise((r) => setTimeout(r, 50));
+  return foundId ?? EXTENSION_ID;
+}
+
+export async function extSend<T = { ok: boolean; error?: string }>(msg: Record<string, unknown>, timeout = 4000): Promise<T | null> {
   const rt = runtime();
-  if (!rt) return Promise.resolve(null);
+  if (!rt) return null;
+  const id = await extensionId();
   return new Promise((resolve) => {
     const t = setTimeout(() => resolve(null), timeout);
     try {
-      rt.sendMessage(EXTENSION_ID, msg, (r) => {
+      rt.sendMessage(id, msg, (r) => {
         clearTimeout(t);
         // lastError harus dibaca supaya Chrome tidak mencatat error "Unchecked runtime.lastError"
         resolve(rt.lastError ? null : ((r as T) ?? null));

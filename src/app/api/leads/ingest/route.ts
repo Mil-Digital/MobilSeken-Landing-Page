@@ -3,8 +3,8 @@
 // GET = tes koneksi (jumlah lead tersimpan). Isi chat tidak disimpan, hanya cuplikan pesan terakhir.
 
 import { checkBearer } from "@/lib/admin-auth";
-import { leadsDbReady, leadsSummary, listEdits, saveSnapshot } from "@/lib/leads/db";
-import { IngestBody, toSnapshot } from "@/lib/leads/ingest";
+import { currentDevice, leadsDbReady, leadsSummary, listEdits, saveSnapshot } from "@/lib/leads/db";
+import { deviceGate, IngestBody, toSnapshot } from "@/lib/leads/ingest";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
@@ -39,8 +39,12 @@ export async function POST(req: Request) {
     const first = parsed.error.issues[0];
     return json({ ok: false, error: `Format data tidak dikenali (${first?.path.join(".")}: ${first?.message})` }, 400);
   }
-  const { snapshot, ack } = toSnapshot(parsed.data);
+  const { snapshot, ack, takeover } = toSnapshot(parsed.data);
   try {
+    // hanya perangkat utama yang boleh mengganti data (lihat deviceGate)
+    const cur = await currentDevice();
+    const g = deviceGate(cur.device, cur.pushedAt, snapshot.device ?? null, takeover, snapshot.tz);
+    if (!g.ok) return json({ ok: false, code: g.code, error: g.error, primary: g.primary }, 409);
     const r = await saveSnapshot(snapshot, ack);
     const edits = await listEdits();
     return json({ ok: true, stored: r.stored, edits: edits.map((e) => ({ id: `${e.key}@${e.at}`, ...e })) });

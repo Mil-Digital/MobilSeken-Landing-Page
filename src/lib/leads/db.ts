@@ -7,7 +7,7 @@ import "server-only";
 // Tabel dibuat otomatis bila belum ada (juga tercatat di db/schema.sql).
 
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
-import type { Lead, LeadEdit, Snapshot } from "./model";
+import type { DeviceInfo, Lead, LeadEdit, Snapshot } from "./model";
 
 type Sql = NeonQueryFunction<false, false>;
 
@@ -47,6 +47,16 @@ export async function saveSnapshot(snapshot: Snapshot, ack: { key: string; at: n
         where e.key = a.key and e.at = a.at`,
   ]);
   return { stored: leads.length };
+}
+
+/** Perangkat utama saat ini (pengirim snapshot terakhir) & waktu kirimnya. */
+export async function currentDevice(): Promise<{ device: DeviceInfo | null; pushedAt: number | null }> {
+  const sql = db();
+  if (!sql) return { device: null, pushedAt: null };
+  await ensure(sql);
+  const rows = (await sql`select data->'device' as device, pushed_at from chat_state where id = 1`) as { device: DeviceInfo | null; pushed_at: string | Date | null }[];
+  const r = rows[0];
+  return { device: r?.device ?? null, pushedAt: r?.pushed_at ? new Date(r.pushed_at).getTime() : null };
 }
 
 export async function listEdits(): Promise<LeadEdit[]> {

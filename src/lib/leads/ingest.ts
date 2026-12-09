@@ -1,7 +1,7 @@
 // Validasi kiriman extension MS Leads Tracker (POST /api/leads/ingest). Murni, diuji di tests/leads.test.ts.
 
 import { z } from "zod";
-import type { Snapshot } from "./model";
+import type { DeviceInfo, Snapshot } from "./model";
 
 const CH = z.enum(["wa", "ig", "fb", "olx", "mc_ig", "mc_tt"]);
 const DAYKEY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -47,6 +47,8 @@ export const IngestBody = z.object({
   pushedAt: MS,
   lastSync: MS.nullish().transform((v) => v ?? null),
   reengageDays: z.number().int().min(0).max(365).catch(0),
+  /** Aturan nama "bukan lead" di extension — ikut disalin saat pindah perangkat utama. */
+  excludeNames: z.array(z.string().max(80)).max(500).optional().catch(undefined),
   detectAds: z.boolean().catch(true),
   autoSync: z
     .object({ enabled: z.boolean(), minutes: z.number(), startHour: z.number(), endHour: z.number() })
@@ -68,12 +70,20 @@ export const IngestBody = z.object({
   leads: z.array(LeadIn).max(20000),
   /** Edit website yang sudah diterapkan extension: "kunci@waktu". */
   ack: z.array(z.string().max(320)).max(5000).catch([]),
+  /** v1.2.2+: identitas Chrome pengirim (acak, dibuat extension) — hanya perangkat utama yang boleh mengirim. */
+  device: z
+    .object({ id: z.string().regex(/^[A-Za-z0-9-]{8,64}$/), name: z.string().max(60) })
+    .nullish()
+    .catch(null)
+    .transform((v) => v ?? null),
+  /** Pengguna memilih "Jadikan perangkat ini perangkat utama" di /admin/leads. Tidak disimpan. */
+  takeover: z.boolean().catch(false),
 });
 export type IngestPayload = z.infer<typeof IngestBody>;
 
 /** Pisahkan isi snapshot (disimpan) dari ack (dipakai untuk menghapus edit). */
-export function toSnapshot(b: IngestPayload): { snapshot: Snapshot; ack: { key: string; at: number }[] } {
-  const { ack, ...rest } = b;
+export function toSnapshot(b: IngestPayload): { snapshot: Snapshot; ack: { key: string; at: number }[]; takeover: boolean } {
+  const { ack, takeover, ...rest } = b;
   const snapshot = rest as unknown as Snapshot;
   const parsed = ack
     .map((id) => {
@@ -81,5 +91,42 @@ export function toSnapshot(b: IngestPayload): { snapshot: Snapshot; ack: { key: 
       return i > 0 ? { key: id.slice(0, i), at: Number(id.slice(i + 1)) } : null;
     })
     .filter((x): x is { key: string; at: number } => !!x && Number.isFinite(x.at));
-  return { snapshot, ack: parsed };
+  return { snapshot, ack: parsed, takeover };
+}
+
+export type DeviceGate =
+  | { ok: true }
+  | { ok: false; code: "other-device" | "old-extension"; error: string; primary: { name: string; at: number | null } };
+
+/**
+ * Satu perangkat utama: setiap kiriman mengganti SEMUA lead, jadi dua Chrome yang sama-sama sync akan saling
+ * menimpa (dan edit website hanya diterima salah satunya). Kiriman diterima bila belum ada perangkat utama,
+ * dari perangkat utama itu sendiri, atau pengguna memilih "Jadikan perangkat utama" (takeover).
+ */
+export function deviceGate(
+  stored: DeviceInfo | null | undefined,
+  storedAt: number | null,
+  incoming: DeviceInfo | null,
+  takeover: boolean,
+  tz = "Asia/Jakarta",
+): DeviceGate {
+  if (!stored?.id) return { ok: true };
+  if (incoming && (incoming.id === stored.id || takeover)) return { ok: true };
+  const primary = { name: stored.name, at: storedAt };
+  const when = storedAt
+    ? new Intl.DateTimeFormat("id-ID", { timeZone: tz, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(storedAt)
+    : "-";
+  if (!incoming)
+    return {
+      ok: false,
+      code: "old-extension",
+      error: `Extension di Chrome ini versi lama. Data leads dikirim dari perangkat utama "${stored.name}". Perbarui extension (reload di chrome://extensions) atau hapus dari Chrome ini.`,
+      primary,
+    };
+  return {
+    ok: false,
+    code: "other-device",
+    error: `Bukan perangkat utama: data leads dikirim dari "${stored.name}" (terakhir ${when}). Supaya tidak saling menimpa, Chrome ini tidak mengirim data. Pindah perangkat: buka /admin/leads di Chrome ini → "Jadikan perangkat utama".`,
+    primary,
+  };
 }

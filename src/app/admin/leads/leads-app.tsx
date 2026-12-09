@@ -279,6 +279,43 @@ export function LeadsApp({
   const syncing = extOk && ext!.running;
   const extModern = extOk && versionAtLeast(ext!.version, EXT_MIN);
 
+  // ───────── perangkat utama: hanya satu Chrome yang boleh mengirim data (kiriman mengganti seluruh data)
+  const primaryDev = snapshot?.device ?? null;
+  const thisDev = extOk ? (ext!.device ?? null) : null;
+  const notPrimary = !demo && extOk && (thisDev && primaryDev ? thisDev.id !== primaryDev.id : ext!.web?.code === "other-device");
+  const oldExtBlocked = !demo && extOk && !!primaryDev && !thisDev;
+  async function adoptHere() {
+    if (!snapshot || !extOk || !thisDev) return;
+    const ok = window.confirm(
+      `Jadikan Chrome ini (${thisDev.name}) perangkat utama?\n\n` +
+        `• Semua data leads dari website disalin ke Chrome ini (tidak ada yang hilang).\n` +
+        `• Setelah itu hanya Chrome ini yang mengirim data; ${primaryDev ? `"${primaryDev.name}"` : "perangkat lama"} berhenti mengirim dan sync otomatisnya dijeda.\n` +
+        `• Pastikan Chrome ini sudah login ManyChat, Meta Business Suite & OLX.`,
+    );
+    if (!ok) return;
+    setBusy("adopt");
+    const snap = {
+      tz: snapshot.tz,
+      reengageDays: snapshot.reengageDays,
+      excludeNames: snapshot.excludeNames,
+      detectAds: snapshot.detectAds,
+      autoSync: snapshot.autoSync,
+      channels: snapshot.channels.map((c) => ({ key: c.key })),
+      sources: snapshot.sources,
+      coverage: snapshot.coverage,
+      leads: snapshot.leads,
+    };
+    const r = await extSend<{ ok: boolean; error?: string; stored?: number; adopted?: { added: number; merged: number; days: number } }>({ type: "adopt", snapshot: snap }, 120_000);
+    setBusy(null);
+    if (!r) toast("Extension tidak merespons");
+    else if (!r.ok) toast(`Gagal pindah perangkat: ${r.error || "tidak diketahui"}`);
+    else {
+      toast(`Chrome ini sekarang perangkat utama · ${fmt(r.stored ?? 0)} kontak tersimpan`);
+      router.refresh();
+    }
+    kickRef.current();
+  }
+
   // ───────── sambung otomatis: halaman ini memberi extension kunci sambungan (tanpa password)
   const pairTried = useRef(false);
   async function pair(auto: boolean) {
@@ -286,10 +323,11 @@ export function LeadsApp({
     if (!pairToken) return toast("ADMIN_PASSWORD belum diisi di server, sambungan tidak bisa dibuat");
     if (!extModern) return toast(`Perbarui extension ke versi ${EXT_MIN} dulu (reload di chrome://extensions)`);
     setBusy("pair");
-    const r = await extSend<{ ok: boolean; error?: string; stored?: number }>({ type: "pair", token: pairToken }, 90_000);
+    const r = await extSend<{ ok: boolean; error?: string; stored?: number; notPrimary?: boolean }>({ type: "pair", token: pairToken }, 90_000);
     setBusy(null);
     if (!r) toast("Extension tidak merespons");
     else if (!r.ok) toast(`Sambungan gagal: ${r.error || "tidak diketahui"}`);
+    else if (r.notPrimary) toast("Extension tersambung. Chrome ini belum perangkat utama — lihat tombol di atas");
     else {
       toast(auto ? `Extension tersambung otomatis · ${fmt(r.stored ?? 0)} kontak terkirim` : `Tersambung ulang · ${fmt(r.stored ?? 0)} kontak terkirim`);
       router.refresh();
@@ -541,6 +579,35 @@ export function LeadsApp({
   const stale = now - snapshot.receivedAt > 3 * HOUR;
 
   function banner() {
+    if (notPrimary)
+      return (
+        <div className="banner warn">
+          <span className="bi">
+            <Icon name="plug" size={16} />
+          </span>
+          <div className="bt">
+            <b>Chrome ini bukan perangkat utama.</b> Data leads dikirim dari{" "}
+            <b>{primaryDev?.name ?? ext?.web?.primary?.name ?? "perangkat lain"}</b>
+            {primaryDev ? ` (terakhir ${fmtAgo(snapshot!.receivedAt, now)})` : ""}, jadi Chrome ini tidak mengirim data agar tidak saling menimpa. Pindah ke Chrome ini
+            bila perangkat lama tidak dipakai lagi.
+          </div>
+          <button className="btn sm dark" onClick={adoptHere} disabled={busy === "adopt" || !thisDev}>
+            {busy === "adopt" ? "Memindahkan…" : "Jadikan perangkat utama"}
+          </button>
+        </div>
+      );
+    if (oldExtBlocked)
+      return (
+        <div className="banner warn">
+          <span className="bi">
+            <Icon name="alert" size={16} />
+          </span>
+          <div className="bt">
+            <b>Extension di Chrome ini versi lama (v{ext!.version}).</b> Data leads dikirim dari <b>{primaryDev!.name}</b>; kiriman dari Chrome ini ditolak. Reload extension di{" "}
+            <code>chrome://extensions</code> ke versi terbaru, atau hapus dari Chrome ini bila tidak dipakai.
+          </div>
+        </div>
+      );
     if (syncing && ext?.sync) {
       return (
         <div className="banner">
@@ -1261,6 +1328,11 @@ export function LeadsApp({
               <dt>Data diterima</dt>
               <dd>
                 {fmtDateTime(snap.receivedAt, tz)} ({fmtAgo(snap.receivedAt, now)}) · versi extension {snap.app}
+              </dd>
+              <dt>Perangkat utama</dt>
+              <dd>
+                {primaryDev ? primaryDev.name : "belum tercatat (extension sebelum v1.2.2)"}
+                {thisDev ? (primaryDev && thisDev.id === primaryDev.id ? " · Chrome ini" : ` · Chrome ini: ${thisDev.name}`) : ""}
               </dd>
               <dt>Sync terakhir</dt>
               <dd>{snap.lastSync ? `${fmtDateTime(snap.lastSync, tz)} (${fmtAgo(snap.lastSync, now)})` : "—"}</dd>

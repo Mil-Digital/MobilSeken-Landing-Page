@@ -885,6 +885,37 @@ export function SettingsTab({
             di rekap harian, dan sync berikutnya otomatis mengisinya. Angka
             tidak pernah diisi tebakan.
           </p>
+          <h2>Pindah ke komputer lain</h2>
+          <p>
+            Data leads dikirim dari <b>satu Chrome saja (perangkat utama)</b>,
+            karena setiap kiriman mengganti seluruh data di halaman ini. Untuk
+            sekadar melihat data, buka halaman ini dari perangkat mana pun —
+            tidak perlu extension.
+          </p>
+          <ol>
+            <li>
+              Salin folder extension ke komputer baru, lalu di Chrome buka{" "}
+              <code>chrome://extensions</code> → nyalakan <b>Developer mode</b>{" "}
+              → <b>Load unpacked</b> → pilih folder itu.
+            </li>
+            <li>
+              Di Chrome tersebut, login <b>ManyChat</b>, <b>Meta Business
+              Suite</b>, dan <b>OLX</b>.
+            </li>
+            <li>
+              Buka halaman ini (login admin). Extension tersambung otomatis,
+              lalu klik <b>Jadikan perangkat utama</b> di banner atas — data dari
+              website disalin ke Chrome baru.
+            </li>
+            <li>
+              Isi ulang <b>API key ManyChat</b> di Pengaturan (rahasia tidak ikut
+              disalin).
+            </li>
+            <li>
+              Di komputer lama, hapus atau matikan extension. Bila lupa, aman:
+              kirimannya ditolak dan sync otomatisnya berhenti sendiri.
+            </li>
+          </ol>
           <h2>Tips</h2>
           <ul>
             <li>
