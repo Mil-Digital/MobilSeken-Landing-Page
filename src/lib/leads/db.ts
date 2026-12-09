@@ -50,13 +50,15 @@ export async function saveSnapshot(snapshot: Snapshot, ack: { key: string; at: n
 }
 
 /** Perangkat utama saat ini (pengirim snapshot terakhir) & waktu kirimnya. */
-export async function currentDevice(): Promise<{ device: DeviceInfo | null; pushedAt: number | null }> {
+export async function currentDevice(): Promise<{ device: DeviceInfo | null; at: number | null; hasData: boolean }> {
   const sql = db();
-  if (!sql) return { device: null, pushedAt: null };
+  if (!sql) return { device: null, at: null, hasData: false };
   await ensure(sql);
-  const rows = (await sql`select data->'device' as device, pushed_at from chat_state where id = 1`) as { device: DeviceInfo | null; pushed_at: string | Date | null }[];
+  const rows = (await sql`select (select data->'device' from chat_state where id = 1) as device,
+                                 (select pushed_at from chat_state where id = 1) as pushed_at,
+                                 exists (select 1 from chat_leads) as has_data`) as { device: DeviceInfo | null; pushed_at: string | Date | null; has_data: boolean }[];
   const r = rows[0];
-  return { device: r?.device ?? null, pushedAt: r?.pushed_at ? new Date(r.pushed_at).getTime() : null };
+  return { device: r?.device ?? null, at: r?.pushed_at ? new Date(r.pushed_at).getTime() : null, hasData: !!r?.has_data };
 }
 
 export async function listEdits(): Promise<LeadEdit[]> {

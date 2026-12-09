@@ -39,11 +39,10 @@ export async function POST(req: Request) {
     const first = parsed.error.issues[0];
     return json({ ok: false, error: `Format data tidak dikenali (${first?.path.join(".")}: ${first?.message})` }, 400);
   }
-  const { snapshot, ack, takeover } = toSnapshot(parsed.data);
+  const { snapshot, ack, takeover, known } = toSnapshot(parsed.data);
   try {
     // hanya perangkat utama yang boleh mengganti data (lihat deviceGate)
-    const cur = await currentDevice();
-    const g = deviceGate(cur.device, cur.pushedAt, snapshot.device ?? null, takeover, snapshot.tz);
+    const g = deviceGate(await currentDevice(), { device: snapshot.device ?? null, takeover, known }, snapshot.tz);
     if (!g.ok) return json({ ok: false, code: g.code, error: g.error, primary: g.primary }, 409);
     const r = await saveSnapshot(snapshot, ack);
     const edits = await listEdits();

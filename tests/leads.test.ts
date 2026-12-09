@@ -212,14 +212,16 @@ describe("ingest", () => {
   it("identitas perangkat & takeover: ikut divalidasi, takeover tidak disimpan, extension lama tetap lolos", () => {
     const { receivedAt: _r, ...snap } = demoSnapshot(now);
     const dev = { id: "3f2a9c1e-0b7d-4c55-9e21-6a8f0d4b7c10", name: "Mac · 3F2A" };
-    const r = IngestBody.safeParse({ ...snap, device: dev, takeover: true, excludeNames: ["Admin"] });
+    const r = IngestBody.safeParse({ ...snap, device: dev, takeover: true, known: true, excludeNames: ["Admin"] });
     expect(r.success).toBe(true);
     if (!r.success) return;
     const t = toSnapshot(r.data);
     expect(t.takeover).toBe(true);
+    expect(t.known).toBe(true);
     expect(t.snapshot.device).toEqual(dev);
     expect(t.snapshot.excludeNames).toEqual(["Admin"]);
     expect((t.snapshot as unknown as { takeover?: unknown }).takeover).toBeUndefined();
+    expect((t.snapshot as unknown as { known?: unknown }).known).toBeUndefined();
     // v1.2.1: tanpa device/takeover
     const old = IngestBody.safeParse(snap);
     expect(old.success && toSnapshot(old.data).snapshot.device).toBe(null);
@@ -231,10 +233,18 @@ describe("ingest", () => {
   it("perangkat utama: hanya satu Chrome yang boleh mengganti data", () => {
     const A = { id: "aaaaaaaa-1111", name: "Mac · AAAA" };
     const B = { id: "bbbbbbbb-2222", name: "Windows · BBBB" };
-    expect(deviceGate(null, null, A, false)).toEqual({ ok: true }); // pertama kali
-    expect(deviceGate(null, null, null, false)).toEqual({ ok: true }); // extension lama, belum ada perangkat utama
-    expect(deviceGate(A, now, A, false)).toEqual({ ok: true });
-    const g = deviceGate(A, now, B, false);
+    const inc = (device: typeof A | null, o: { takeover?: boolean; known?: boolean } = {}) => ({ device, takeover: !!o.takeover, known: !!o.known });
+    const empty = { device: null, at: null, hasData: false };
+    const legacy = { device: null, at: now, hasData: true }; // data dari extension < v1.2.2
+    const withA = { device: A, at: now, hasData: true };
+    expect(deviceGate(empty, inc(B))).toEqual({ ok: true }); // website masih kosong
+    expect(deviceGate(legacy, inc(null))).toEqual({ ok: true }); // extension lama, sebelum reload
+    expect(deviceGate(legacy, inc(A, { known: true }))).toEqual({ ok: true }); // Mac yang sama setelah reload ke v1.2.2
+    const fresh = deviceGate(legacy, inc(B)); // komputer baru dipasang lebih dulu → tidak boleh mengosongkan data
+    expect(fresh.ok === false && fresh.code).toBe("other-device");
+    expect(deviceGate(legacy, inc(B, { takeover: true }))).toEqual({ ok: true });
+    expect(deviceGate(withA, inc(A))).toEqual({ ok: true });
+    const g = deviceGate(withA, inc(B, { known: true }));
     expect(g.ok).toBe(false);
     if (!g.ok) {
       expect(g.code).toBe("other-device");
@@ -242,8 +252,8 @@ describe("ingest", () => {
       expect(g.error).toContain("Mac · AAAA");
       expect(g.error).toContain("9 Des");
     }
-    expect(deviceGate(A, now, B, true)).toEqual({ ok: true }); // "Jadikan perangkat utama"
-    const o = deviceGate(A, now, null, true);
+    expect(deviceGate(withA, inc(B, { takeover: true }))).toEqual({ ok: true }); // "Jadikan perangkat utama"
+    const o = deviceGate(withA, inc(null, { takeover: true }));
     expect(o.ok === false && o.code).toBe("old-extension"); // versi lama tidak bisa mengambil alih
   });
   it("data contoh konsisten: tanggal lead pasti = tanggal WIB dari waktunya", () => {

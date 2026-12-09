@@ -78,12 +78,14 @@ export const IngestBody = z.object({
     .transform((v) => v ?? null),
   /** Pengguna memilih "Jadikan perangkat ini perangkat utama" di /admin/leads. Tidak disimpan. */
   takeover: z.boolean().catch(false),
+  /** Chrome ini pernah berhasil mengirim ke website ini (bukan pemasangan baru). Tidak disimpan. */
+  known: z.boolean().catch(false),
 });
 export type IngestPayload = z.infer<typeof IngestBody>;
 
 /** Pisahkan isi snapshot (disimpan) dari ack (dipakai untuk menghapus edit). */
-export function toSnapshot(b: IngestPayload): { snapshot: Snapshot; ack: { key: string; at: number }[]; takeover: boolean } {
-  const { ack, takeover, ...rest } = b;
+export function toSnapshot(b: IngestPayload): { snapshot: Snapshot; ack: { key: string; at: number }[]; takeover: boolean; known: boolean } {
+  const { ack, takeover, known, ...rest } = b;
   const snapshot = rest as unknown as Snapshot;
   const parsed = ack
     .map((id) => {
@@ -91,7 +93,7 @@ export function toSnapshot(b: IngestPayload): { snapshot: Snapshot; ack: { key: 
       return i > 0 ? { key: id.slice(0, i), at: Number(id.slice(i + 1)) } : null;
     })
     .filter((x): x is { key: string; at: number } => !!x && Number.isFinite(x.at));
-  return { snapshot, ack: parsed, takeover };
+  return { snapshot, ack: parsed, takeover, known };
 }
 
 export type DeviceGate =
@@ -100,18 +102,31 @@ export type DeviceGate =
 
 /**
  * Satu perangkat utama: setiap kiriman mengganti SEMUA lead, jadi dua Chrome yang sama-sama sync akan saling
- * menimpa (dan edit website hanya diterima salah satunya). Kiriman diterima bila belum ada perangkat utama,
- * dari perangkat utama itu sendiri, atau pengguna memilih "Jadikan perangkat utama" (takeover).
+ * menimpa (dan edit website hanya diterima salah satunya). Kiriman diterima dari perangkat utama itu sendiri,
+ * atau bila pengguna memilih "Jadikan perangkat utama" (takeover, setelah data website disalin ke Chrome itu).
+ * Belum ada perangkat utama tercatat (data dari extension < v1.2.2): Chrome yang sudah pernah mengirim ke sini
+ * (known) otomatis jadi perangkat utama; pemasangan baru TIDAK, supaya datanya yang masih kosong tidak
+ * menggantikan data website.
  */
 export function deviceGate(
-  stored: DeviceInfo | null | undefined,
-  storedAt: number | null,
-  incoming: DeviceInfo | null,
-  takeover: boolean,
+  cur: { device: DeviceInfo | null | undefined; at: number | null; hasData: boolean },
+  inc: { device: DeviceInfo | null; takeover: boolean; known: boolean },
   tz = "Asia/Jakarta",
 ): DeviceGate {
-  if (!stored?.id) return { ok: true };
-  if (incoming && (incoming.id === stored.id || takeover)) return { ok: true };
+  const stored = cur.device?.id ? cur.device : null;
+  const incoming = inc.device;
+  if (!stored) {
+    if (!incoming || !cur.hasData || inc.known || inc.takeover) return { ok: true };
+    return {
+      ok: false,
+      code: "other-device",
+      error:
+        "Website sudah berisi data dari perangkat lain. Supaya data itu tidak tertimpa, Chrome ini belum mengirim. Buka /admin/leads di Chrome ini → \"Jadikan perangkat utama\" untuk menyalin data lalu mengambil alih.",
+      primary: { name: "perangkat lama (extension sebelum v1.2.2)", at: cur.at },
+    };
+  }
+  if (incoming && (incoming.id === stored.id || inc.takeover)) return { ok: true };
+  const storedAt = cur.at;
   const primary = { name: stored.name, at: storedAt };
   const when = storedAt
     ? new Intl.DateTimeFormat("id-ID", { timeZone: tz, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(storedAt)
