@@ -1,0 +1,217 @@
+import { describe, expect, it } from "vitest";
+import { demoSnapshot } from "@/lib/leads/demo";
+import { IngestBody, toSnapshot } from "@/lib/leads/ingest";
+import {
+  applyEdits,
+  daily,
+  dailyCSV,
+  dayCoverage,
+  dayKey,
+  events,
+  hours,
+  intervalDay,
+  kpis,
+  leadsCSV,
+  presetRange,
+  rangeText,
+  topUnits,
+  type Lead,
+} from "@/lib/leads/model";
+
+const TZ = "Asia/Jakarta";
+const at = (iso: string) => new Date(iso).getTime();
+
+function lead(p: Partial<Lead> & { key: string; channel: Lead["channel"]; day: string }): Lead {
+  const t = at(`${p.day}T10:00:00+07:00`);
+  return {
+    source: p.channel === "olx" ? "olx" : p.channel === "wa" ? "manychat" : "meta",
+    certain: true,
+    at: t,
+    start: t,
+    end: t,
+    precision: "exact",
+    timeSrc: "created:net",
+    accuracy: { level: "exact", label: "Tepat" },
+    name: "Contoh",
+    extId: null,
+    phone: null,
+    handle: null,
+    unit: null,
+    snippet: null,
+    adReply: false,
+    link: null,
+    lastActive: null,
+    firstSeen: null,
+    counted: true,
+    excluded: null,
+    manualDay: null,
+    reeng: [],
+    ...p,
+  };
+}
+
+describe("leads model: waktu & periode", () => {
+  it("dayKey memakai zona waktu laporan (WIB), bukan UTC", () => {
+    // 23.30 WIB tanggal 8 = 16.30 UTC tanggal 8; 00.30 WIB tanggal 9 = 17.30 UTC tanggal 8
+    expect(dayKey(at("2026-12-08T23:30:00+07:00"), TZ)).toBe("2026-12-08");
+    expect(dayKey(at("2026-12-09T00:30:00+07:00"), TZ)).toBe("2026-12-09");
+  });
+  it("intervalDay: rentang melewati tengah malam = perkiraan", () => {
+    expect(intervalDay(at("2026-12-08T09:00:00+07:00"), at("2026-12-08T11:00:00+07:00"), TZ)).toEqual({ day: "2026-12-08", certain: true });
+    expect(intervalDay(at("2026-12-07T20:00:00+07:00"), at("2026-12-08T22:00:00+07:00"), TZ).certain).toBe(false);
+  });
+  it("presetRange sama dengan extension", () => {
+    expect(presetRange("today", "2026-12-09")).toEqual(["2026-12-09", "2026-12-09"]);
+    expect(presetRange("7d", "2026-12-09")).toEqual(["2026-12-03", "2026-12-09"]);
+    expect(presetRange("month", "2026-12-09")).toEqual(["2026-12-01", "2026-12-09"]);
+    expect(presetRange("lastmonth", "2026-03-15")).toEqual(["2026-02-01", "2026-02-28"]);
+    expect(presetRange("x", "2026-12-09")).toBeNull();
+    expect(rangeText("2026-12-03", "2026-12-09")).toBe("3 Des – 9 Des 2026");
+  });
+});
+
+describe("leads model: hitungan", () => {
+  const leads = [
+    lead({ key: "a", channel: "wa", day: "2026-12-08" }),
+    lead({ key: "b", channel: "wa", day: "2026-12-09" }),
+    lead({ key: "c", channel: "olx", day: "2026-12-09", unit: "Honda HR-V 2018" }),
+    lead({ key: "d", channel: "ig", day: "2026-12-09", counted: false, excluded: "user" }),
+    lead({ key: "e", channel: "fb", day: "2026-12-02", certain: false, precision: "day" }),
+    lead({
+      key: "f",
+      channel: "wa",
+      day: "2026-11-01",
+      reeng: [{ at: at("2026-12-09T15:00:00+07:00"), gapDays: 30, day: "2026-12-09", certain: true }],
+    }),
+  ];
+  const chans = ["wa", "ig", "fb", "olx"] as const;
+
+  it("satu kontak = satu lead; yang dikeluarkan tidak dihitung; chat lagi setelah jeda dihitung", () => {
+    const evs = events(leads, 14);
+    expect(evs.map((e) => e.lead.key + (e.re ? "+re" : "")).sort()).toEqual(["a", "b", "c", "e", "f", "f+re"]);
+    expect(events(leads, 0).some((e) => e.re)).toBe(false);
+    expect(events(leads, 31).some((e) => e.re)).toBe(false);
+  });
+
+  it("daily: per hari per channel, dengan hitungan perkiraan", () => {
+    const d = daily(events(leads, 14), [...chans], "2026-12-02", "2026-12-09");
+    expect(d.days).toHaveLength(8);
+    expect(d.totals).toEqual({ wa: 3, ig: 0, fb: 1, olx: 1 });
+    expect(d.total).toBe(5);
+    expect(d.approx).toBe(1);
+    const today = d.days.find((r) => r.day === "2026-12-09")!;
+    expect(today.counts).toEqual({ wa: 2, ig: 0, fb: 0, olx: 1 });
+    expect(today.re).toBe(1);
+  });
+
+  it("kpis: periode sebelumnya sepanjang periode yang sama", () => {
+    const k = kpis(events(leads, 14), [...chans], "2026-12-08", "2026-12-09");
+    expect(k.days).toBe(2);
+    expect(k.total.value).toBe(4);
+    expect(k.total.prev).toBe(0);
+    expect(k.total.spark).toHaveLength(14);
+    expect(k.byChannel.wa.value).toBe(3);
+  });
+
+  it("topUnits & hours", () => {
+    const evs = events(leads, 14);
+    expect(topUnits(evs, "2026-12-01", "2026-12-09")).toEqual([{ label: "Honda HR-V", count: 1 }]);
+    const h = hours(evs, "2026-12-08", "2026-12-09", TZ);
+    expect(h.n).toBe(3);
+    expect(h.buckets[10]).toBe(3);
+  });
+
+  it("CSV: BOM, header, baris total, sel dengan koma di-quote", () => {
+    const evs = events([lead({ key: "x", channel: "wa", day: "2026-12-09", name: "Budi, S", snippet: 'kata "nego"' })], 0);
+    const d = daily(evs, ["wa"], "2026-12-09", "2026-12-09");
+    const csv = dailyCSV(d, () => "WhatsApp");
+    expect(csv.startsWith("﻿Tanggal,Hari,WhatsApp,Total")).toBe(true);
+    expect(csv).toContain("TOTAL,,1,1,0");
+    const lc = leadsCSV(evs, TZ, () => "WhatsApp");
+    expect(lc).toContain('"Budi, S"');
+    expect(lc).toContain('"kata ""nego"""');
+  });
+});
+
+describe("leads model: edit dari website", () => {
+  const base = [
+    lead({ key: "a", channel: "wa", day: "2026-12-08" }),
+    lead({ key: "b", channel: "wa", day: "2026-12-08", counted: false, excluded: "rule" }),
+    lead({
+      key: "c",
+      channel: "fb",
+      day: "2026-12-05",
+      manualDay: "2026-12-05",
+      start: at("2026-12-07T09:00:00+07:00"),
+      end: at("2026-12-07T09:00:00+07:00"),
+      accuracy: { level: "manual", label: "Diubah manual" },
+    }),
+  ];
+  it("keluarkan, hitung lagi, pindah tanggal, kembali otomatis", () => {
+    const out = applyEdits(
+      base,
+      [
+        { key: "a", excluded: true, day: null, at: 1 },
+        { key: "b", excluded: false, day: "2026-12-01", at: 2 },
+        { key: "c", excluded: null, day: "", at: 3 },
+      ],
+      TZ,
+    );
+    const [a, b, c] = out;
+    expect(a).toMatchObject({ counted: false, excluded: "web", pendingEdit: true, day: "2026-12-08" });
+    expect(b).toMatchObject({ counted: true, excluded: null, day: "2026-12-01", manualDay: "2026-12-01", certain: true });
+    expect(b.accuracy.level).toBe("manual");
+    expect(c).toMatchObject({ day: "2026-12-07", manualDay: null, certain: true });
+    expect(c.accuracy.level).toBe("exact");
+    expect(base[0].counted).toBe(true); // data asli tidak diubah
+  });
+  it("tanpa edit = array yang sama", () => {
+    expect(applyEdits(base, [], TZ)).toBe(base);
+  });
+});
+
+describe("leads model: kelengkapan data", () => {
+  const snap = {
+    channels: [
+      { key: "wa" as const, label: "WhatsApp", short: "WA", color: "#000", soft: "#eee", source: "manychat" },
+      { key: "olx" as const, label: "OLX", short: "OLX", color: "#000", soft: "#eee", source: "olx" },
+    ],
+    coverage: {
+      wa: { days: { "2026-12-08": "full" as const, "2026-12-07": "full" as const }, until: 1 },
+      olx: { days: { "2026-12-08": "full" as const, "2026-12-07": "partial" as const }, until: 1 },
+    },
+  };
+  it("full / partial / none / future", () => {
+    expect(dayCoverage(snap, "2026-12-08", "2026-12-09").s).toBe("full");
+    expect(dayCoverage(snap, "2026-12-07", "2026-12-09")).toEqual({ s: "partial", miss: ["olx"] });
+    expect(dayCoverage(snap, "2026-12-01", "2026-12-09")).toEqual({ s: "none", miss: ["wa", "olx"] });
+    expect(dayCoverage(snap, "2026-12-10", "2026-12-09").s).toBe("future");
+  });
+});
+
+describe("ingest", () => {
+  const now = at("2026-12-09T12:00:00+07:00");
+  it("snapshot contoh (bentuk yang sama dengan kiriman extension) lolos validasi", () => {
+    const { receivedAt: _r, ...snap } = demoSnapshot(now);
+    const r = IngestBody.safeParse({ ...snap, ack: ["manychat:wa:1@123", "rusak", "olx:olx:9@abc"] });
+    expect(r.success).toBe(true);
+    if (!r.success) return;
+    const { snapshot, ack } = toSnapshot(r.data);
+    expect(snapshot.leads.length).toBe(snap.leads.length);
+    expect((snapshot as unknown as { ack?: unknown }).ack).toBeUndefined();
+    expect(ack).toEqual([{ key: "manychat:wa:1", at: 123 }]);
+  });
+  it("menolak channel tak dikenal & tanggal rusak; memotong teks panjang", () => {
+    const { receivedAt: _r, ...snap } = demoSnapshot(now);
+    const l0 = snap.leads[0];
+    expect(IngestBody.safeParse({ ...snap, leads: [{ ...l0, channel: "tiktok" }] }).success).toBe(false);
+    expect(IngestBody.safeParse({ ...snap, leads: [{ ...l0, day: "9-12-2026" }] }).success).toBe(false);
+    const r = IngestBody.safeParse({ ...snap, leads: [{ ...l0, snippet: "x".repeat(5000) }] });
+    expect(r.success && r.data.leads[0].snippet?.length).toBe(200);
+  });
+  it("data contoh konsisten: tanggal lead pasti = tanggal WIB dari waktunya", () => {
+    const s = demoSnapshot(now);
+    for (const l of s.leads) if (l.certain) expect(l.day).toBe(dayKey(l.at, TZ));
+    expect(s.leads.every((l) => l.at <= now)).toBe(true);
+  });
+});

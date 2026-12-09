@@ -69,3 +69,13 @@ alter table events add column if not exists city text;
 alter table events add column if not exists region text;   -- kode provinsi ISO 3166-2, mis. JB, JK, BT
 alter table events add column if not exists country text;  -- kode negara, mis. ID
 create index if not exists events_lead_visitor_idx on events (visitor, ts desc) where type in ('wa_click', 'tel_click');
+
+-- Leads chat ASLI dari extension MS Leads Tracker (Des 2026) — WhatsApp/ManyChat, Messenger & Instagram/Meta, OLX.
+-- Juga dibuat otomatis oleh src/lib/leads/db.ts bila belum ada.
+-- chat_leads: satu baris per kontak (snapshot terakhir dari extension, diganti utuh setiap kiriman).
+create table if not exists chat_leads (key text primary key, day text not null, channel text not null, data jsonb not null);
+create index if not exists chat_leads_day_idx on chat_leads (day);
+-- chat_state: info sync, channel, kelengkapan data per hari (satu baris, id = 1).
+create table if not exists chat_state (id int primary key, data jsonb not null, pushed_at timestamptz not null default now());
+-- chat_edits: koreksi dari website (keluarkan / ubah tanggal) yang belum diterapkan extension.
+create table if not exists chat_edits (key text primary key, excluded boolean, day text, at bigint not null);

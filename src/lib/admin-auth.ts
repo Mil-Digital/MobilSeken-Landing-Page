@@ -23,3 +23,12 @@ export function checkAdmin(authorization: string | null | undefined): AdminGate 
   }
   return timingSafeEqual(digest(given), digest(pass)) ? "ok" : "denied";
 }
+
+/** Kunci API untuk extension MS Leads Tracker: "Authorization: Bearer <ADMIN_PASSWORD>". */
+export function checkBearer(authorization: string | null | undefined): AdminGate {
+  const pass = process.env.ADMIN_PASSWORD;
+  if (!pass) return process.env.NODE_ENV === "production" ? "unconfigured" : "open";
+  const m = /^Bearer\s+(.+)$/i.exec(authorization ?? "");
+  if (!m) return "denied";
+  return timingSafeEqual(digest(m[1].trim()), digest(pass)) ? "ok" : "denied";
+}
