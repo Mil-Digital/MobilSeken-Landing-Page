@@ -1724,3 +1724,103 @@
   margin-left: 3px;
   vertical-align: super;
 }
+
+/* ───────── pengaturan (dari extension: .set / .fields / .chgrid / .chopt / .savebar / .guide) ───────── */
+.lt .set {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 24px;
+  padding: 22px 0;
+  border-bottom: 1px solid var(--line-2);
+}
+.lt .set:last-of-type {
+  border-bottom: 0;
+}
+.lt .set h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 760;
+}
+.lt .set p.d {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.lt .fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 680px;
+}
+.lt .chgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.lt .chopt {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+}
+.lt .savebar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 20;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  margin-top: 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--line);
+}
+.lt pre.diag {
+  background: var(--fill);
+  border-radius: 10px;
+  padding: 12px;
+  font: 500 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  max-height: 340px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 6px 0 0;
+}
+.lt details.dx summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding: 4px 0;
+}
+.lt .guide {
+  max-width: 820px;
+}
+.lt .guide h2 {
+  font-size: 16px;
+  margin: 22px 0 8px;
+  font-weight: 760;
+}
+.lt .guide p,
+.lt .guide li {
+  color: var(--ink-2);
+  line-height: 1.6;
+}
+.lt .guide b {
+  color: var(--ink);
+}
+.lt .guide ul {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+.lt textarea.inp {
+  min-height: 96px;
+  padding-top: 8px;
+  resize: vertical;
+}
+@media (max-width: 760px) {
+  .lt .set {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+}

@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { ingestToken } from "@/lib/admin-auth";
 import { loadLeads, type LeadsData } from "@/lib/leads/db";
 import { demoSnapshot } from "@/lib/leads/demo";
 import { LeadsApp } from "./leads-app";
@@ -34,5 +35,7 @@ async function Data({ searchParams }: { searchParams: Search }) {
   }
   const initial: Record<string, string> = {};
   for (const [k, v] of Object.entries(sp)) if (typeof v === "string") initial[k] = v;
-  return <LeadsApp snapshot={data.snapshot} edits={data.edits} now={now} demo={demo} error={error} initial={initial} />;
+  // Halaman ini hanya bisa dibuka setelah login admin (proxy), jadi aman memberi kunci sambungan ke extension.
+  const pairToken = demo ? null : ingestToken();
+  return <LeadsApp snapshot={data.snapshot} edits={data.edits} now={now} demo={demo} error={error} initial={initial} pairToken={pairToken} />;
 }

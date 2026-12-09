@@ -215,3 +215,24 @@ describe("ingest", () => {
     expect(s.leads.every((l) => l.at <= now)).toBe(true);
   });
 });
+
+describe("kunci sambungan extension", () => {
+  it("Bearer menerima kunci turunan & password lama, menolak yang lain", async () => {
+    const prev = process.env.ADMIN_PASSWORD;
+    process.env.ADMIN_PASSWORD = "rahasia-uji";
+    try {
+      const { checkBearer, ingestToken } = await import("@/lib/admin-auth");
+      const tok = ingestToken()!;
+      expect(tok).toMatch(/^[a-f0-9]{64}$/);
+      expect(tok).not.toContain("rahasia");
+      expect(checkBearer(`Bearer ${tok}`)).toBe("ok");
+      expect(checkBearer("Bearer rahasia-uji")).toBe("ok");
+      expect(checkBearer("Bearer salah")).toBe("denied");
+      expect(checkBearer(null)).toBe("denied");
+      process.env.ADMIN_PASSWORD = "ganti";
+      expect(checkBearer(`Bearer ${tok}`)).toBe("denied"); // ganti password = kunci lama tidak berlaku
+    } finally {
+      process.env.ADMIN_PASSWORD = prev;
+    }
+  });
+});

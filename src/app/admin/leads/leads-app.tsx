@@ -44,12 +44,13 @@ import {
 import { editLead } from "./actions";
 import { DailyChart } from "./chart";
 import { DatePicker, type PickerPreset } from "./date-picker";
-import { extSend, extStatus, type ExtStatus } from "./extension";
+import { EXT_MIN, extSend, extStatus, versionAtLeast, type ExtStatus } from "./extension";
 import { Icon } from "./icons";
+import { SettingsTab } from "./settings-tab";
 
 type Snap = Snapshot & { receivedAt: number };
 type Ev = LeadEvent & { excluded?: boolean };
-type Tab = "daily" | "board" | "list" | "calendar" | "sync";
+type Tab = "daily" | "board" | "list" | "calendar" | "sync" | "settings";
 type ListState = { q: string; ch: ChannelKey[]; acc: string; ex: boolean; page: number; day: string | null };
 
 const TABS: { key: Tab; icon: string; label: string }[] = [
@@ -58,6 +59,7 @@ const TABS: { key: Tab; icon: string; label: string }[] = [
   { key: "list", icon: "list", label: "Daftar" },
   { key: "calendar", icon: "calendar", label: "Kalender" },
   { key: "sync", icon: "sync", label: "Channel & Sync" },
+  { key: "settings", icon: "sliders", label: "Pengaturan" },
 ];
 const SEG = PRESETS.filter((p) => p.key !== "lastmonth");
 const SOURCE_ORDER = ["manychat", "meta", "olx"] as const;
@@ -117,6 +119,7 @@ export function LeadsApp({
   demo,
   error,
   initial,
+  pairToken,
 }: {
   snapshot: Snap | null;
   edits: LeadEdit[];
@@ -124,6 +127,8 @@ export function LeadsApp({
   demo: boolean;
   error: string | null;
   initial: Record<string, string>;
+  /** Kunci sambungan extension (dari server, halaman ini sudah terlindungi login admin). */
+  pairToken: string | null;
 }) {
   const router = useRouter();
   const tz = snapshot?.tz ?? "Asia/Jakarta";
@@ -272,6 +277,43 @@ export function LeadsApp({
   }, [demo]);
   const extOk = !!ext && ext.ok !== false;
   const syncing = extOk && ext!.running;
+  const extModern = extOk && versionAtLeast(ext!.version, EXT_MIN);
+
+  // ───────── sambung otomatis: halaman ini memberi extension kunci sambungan (tanpa password)
+  const pairTried = useRef(false);
+  async function pair(auto: boolean) {
+    if (demo) return toast("Mode contoh — tidak tersambung ke extension");
+    if (!pairToken) return toast("ADMIN_PASSWORD belum diisi di server, sambungan tidak bisa dibuat");
+    if (!extModern) return toast(`Perbarui extension ke versi ${EXT_MIN} dulu (reload di chrome://extensions)`);
+    setBusy("pair");
+    const r = await extSend<{ ok: boolean; error?: string; stored?: number }>({ type: "pair", token: pairToken }, 90_000);
+    setBusy(null);
+    if (!r) toast("Extension tidak merespons");
+    else if (!r.ok) toast(`Sambungan gagal: ${r.error || "tidak diketahui"}`);
+    else {
+      toast(auto ? `Extension tersambung otomatis · ${fmt(r.stored ?? 0)} kontak terkirim` : `Tersambung ulang · ${fmt(r.stored ?? 0)} kontak terkirim`);
+      router.refresh();
+    }
+    kickRef.current();
+  }
+  useEffect(() => {
+    if (demo || !pairToken || !extModern || pairTried.current) return;
+    if (location.protocol !== "https:") return; // di laptop (localhost) sambung manual dari Pengaturan
+    const e = ext!;
+    if (e.webReady && e.webOrigin === location.origin && e.keyTail === pairToken.slice(-6)) return;
+    pairTried.current = true;
+    void pair(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ext, demo, pairToken, extModern]);
+
+  const [diag, setDiag] = useState<Record<string, unknown>>({});
+  async function testRead(src: string) {
+    if (!extModern) return toast(`Tes baca butuh extension versi ${EXT_MIN}`);
+    setBusy(`diag:${src}`);
+    const r = await extSend<Record<string, unknown>>({ type: "diagnoseSource", source: src }, 120_000);
+    setBusy(null);
+    setDiag((d) => ({ ...d, [src]: r ?? { ok: false, error: "Extension tidak merespons" } }));
+  }
 
   async function startSync(sources?: string[]) {
     if (demo) return toast("Mode contoh — sync tidak tersedia");
@@ -304,8 +346,7 @@ export function LeadsApp({
     kickRef.current();
   }
   function openExtSettings() {
-    if (!extOk) return toast("Extension tidak terdeteksi di browser ini");
-    void extSend({ type: "openDashboard", hash: "#/settings" });
+    setTab("settings");
   }
 
   // ───────── koreksi lead
@@ -441,25 +482,27 @@ export function LeadsApp({
           <div className="card-b">
             <ol className="steps">
               <li>
-                <b>Reload extension</b> ke versi 1.1.0 di <code>chrome://extensions</code>.
+                Pastikan extension MS Leads Tracker versi <b>{EXT_MIN}</b> terpasang di Chrome ini (<code>chrome://extensions</code> → reload).
               </li>
               <li>
-                Buka <b>Pengaturan → Website admin MS Garage</b>, isi password admin, lalu <b>Simpan</b> dan <b>Tes koneksi</b>.
+                Buka halaman ini di Chrome tersebut — extension <b>tersambung otomatis</b> dan langsung mengirim data. Tidak perlu password.
               </li>
-              <li>
-                Klik <b>Kirim sekarang</b> (atau tunggu sync berikutnya), lalu muat ulang halaman ini.
-              </li>
+              <li>Setelah itu data terkirim sendiri setiap sync; halaman ini bisa dibuka dari HP / laptop mana saja.</li>
             </ol>
             <div className="row2" style={{ marginTop: 14 }}>
-              <button className="btn dark sm" onClick={openExtSettings} disabled={!extOk}>
-                <Icon name="sliders" size={14} />
-                Buka pengaturan extension
+              <button className="btn dark sm" onClick={() => pair(false)} disabled={!extModern || busy === "pair"}>
+                <Icon name="plug" size={14} />
+                {busy === "pair" ? "Menyambungkan…" : "Sambungkan extension"}
               </button>
-              <button className="btn sm" onClick={pushNow} disabled={!extOk || busy === "push"}>
-                <Icon name="upload" size={14} />
-                {busy === "push" ? "Mengirim…" : "Kirim data sekarang"}
-              </button>
-              <span className="muted">{ext === undefined ? "Mencari extension…" : extOk ? `Extension v${ext!.version} terdeteksi` : "Extension tidak terdeteksi di browser ini"}</span>
+              <span className="muted">
+                {ext === undefined
+                  ? "Mencari extension…"
+                  : extModern
+                    ? `Extension v${ext!.version} terdeteksi`
+                    : extOk
+                      ? `Extension v${ext!.version} terdeteksi — perlu reload ke versi ${EXT_MIN}`
+                      : "Extension tidak terdeteksi di browser ini"}
+              </span>
             </div>
           </div>
         </div>
@@ -1257,9 +1300,9 @@ export function LeadsApp({
                 <Icon name="upload" size={14} />
                 {busy === "push" ? "Mengirim…" : "Kirim data sekarang"}
               </button>
-              <button className="btn ghost sm" onClick={openExtSettings} disabled={!extOk}>
+              <button className="btn ghost sm" onClick={openExtSettings}>
                 <Icon name="sliders" size={14} />
-                Pengaturan extension
+                Pengaturan
               </button>
             </div>
           </div>
@@ -1340,7 +1383,17 @@ export function LeadsApp({
                     <Icon name="ext" size={14} />
                     Buka inbox
                   </a>
+                  <button className="btn ghost sm" onClick={() => testRead(src)} disabled={!extModern || syncing || busy === `diag:${src}`}>
+                    <Icon name="eye" size={14} />
+                    {busy === `diag:${src}` ? "Membaca…" : "Tes baca"}
+                  </button>
                 </div>
+                {diag[src] != null && (
+                  <details className="dx" open>
+                    <summary>Hasil tes baca halaman</summary>
+                    <pre className="diag">{JSON.stringify(diag[src], null, 2)}</pre>
+                  </details>
+                )}
               </div>
             );
           })}
@@ -1633,6 +1686,16 @@ export function LeadsApp({
           </div>
         </div>
       )}
+      {extOk && !extModern && (
+        <div className="banner warn">
+          <span className="bi">
+            <Icon name="alert" size={16} />
+          </span>
+          <div className="bt">
+            <b>Perbarui extension.</b> Versi terpasang {ext!.version}; untuk sambung otomatis, Pengaturan, dan Tes baca dari website butuh versi {EXT_MIN}. Buka <code>chrome://extensions</code> lalu klik reload pada MS Leads Tracker.
+          </div>
+        </div>
+      )}
       {banner()}
       <div className="kpis">
         {kpiCard({ icon: "users", label: "Total leads", value: k.total.value, prev: k.total.prev, spark: k.total.spark, color: "#141414", ch: "all" })}
@@ -1700,6 +1763,9 @@ export function LeadsApp({
       {tab === "list" && viewList()}
       {tab === "calendar" && viewCalendar()}
       {tab === "sync" && viewSync()}
+      {tab === "settings" && (
+        <SettingsTab ext={ext} demo={demo} tz={tz} toast={toast} onPair={() => pair(false)} pairing={busy === "pair"} onPushed={() => router.refresh()} />
+      )}
       {drawerView()}
       {picker === "period" && (
         <DatePicker

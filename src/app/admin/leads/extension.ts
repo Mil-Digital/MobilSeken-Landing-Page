@@ -19,7 +19,47 @@ export type ExtStatus = {
   lastSync: number | null;
   web: { at: number; ok: boolean; error: string | null; stored: number; applied: number } | null;
   webReady: boolean;
+  /** v1.2+: alamat website yang tersambung & 6 karakter terakhir kunci sambungan. */
+  webOrigin?: string | null;
+  keyTail?: string | null;
+  autoSync?: { enabled: boolean; minutes: number; startHour: number; endHour: number };
 };
+
+/** Pengaturan extension (v1.2+, lewat pesan getSettings / saveSettings). Rahasia tidak pernah dikirim balik. */
+export type ExtSettings = {
+  timezone: string;
+  channels: Record<string, boolean>;
+  sources: {
+    manychat: { enabled: boolean; url: string; apiKey?: string; apiKeySet?: boolean; allStatuses: boolean };
+    meta: { enabled: boolean; url: string; detectAds: boolean };
+    olx: { enabled: boolean; url: string; sellingOnly: boolean };
+  };
+  lookbackDays: number;
+  autoSync: { enabled: boolean; minutes: number; startHour: number; endHour: number };
+  reengageDays: number;
+  excludeNames: string[];
+  passive: boolean;
+  showPill: boolean;
+  sheets: { url: string; secret?: string; secretSet?: boolean; auto: boolean };
+  web: { url: string; auto: boolean; paired?: boolean };
+};
+export type ExtSettingsRes = {
+  ok: boolean;
+  error?: string;
+  settings: ExtSettings;
+  leads: number;
+  diag?: { manychatApi?: { exact?: number; error?: string | null } | null };
+  meta?: { sheets?: { at: number; ok: boolean; error?: string | null } | null; web?: ExtStatus["web"] };
+};
+
+/** Versi extension minimal untuk fitur website penuh (sambung otomatis, pengaturan, tes baca). */
+export const EXT_MIN = "1.2.0";
+export function versionAtLeast(v: string | undefined, min: string) {
+  const a = String(v || "0").split(".").map(Number);
+  const b = min.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  return true;
+}
 
 type ChromeRuntime = {
   sendMessage: (id: string, msg: unknown, cb: (r: unknown) => void) => void;
