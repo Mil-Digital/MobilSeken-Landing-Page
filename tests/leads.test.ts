@@ -3,6 +3,8 @@ import { demoSnapshot } from "@/lib/leads/demo";
 import { deviceGate, IngestBody, toSnapshot } from "@/lib/leads/ingest";
 import {
   applyEdits,
+  autoPlan,
+  coverageGaps,
   daily,
   dailyCSV,
   dayCoverage,
@@ -281,5 +283,41 @@ describe("kunci sambungan extension", () => {
     } finally {
       process.env.ADMIN_PASSWORD = prev;
     }
+  });
+});
+
+describe("auto-sync & jangkauan sync", () => {
+  const TZ2 = "Asia/Jakarta";
+  const t = (iso: string) => Date.parse(iso);
+  const a = { enabled: true, minutes: 60, startHour: 7, endHour: 22 };
+  it("autoPlan: jadwal berikutnya mengikuti fase alarm & jam aktif", () => {
+    const last = t("2026-12-10T14:21:58+07:00");
+    const p = autoPlan(last, a, t("2026-12-10T14:50:00+07:00"), TZ2);
+    expect(p.next).toBe(last + 3600e3);
+    expect(p.late).toBe(false);
+    // malam: berikutnya besok setelah jam 07.00, bukan tengah malam
+    const night = autoPlan(t("2026-12-10T21:21:58+07:00"), a, t("2026-12-10T23:00:00+07:00"), TZ2);
+    expect(new Date(night.next!).toISOString()).toBe("2026-12-11T00:21:58.000Z"); // 07.21 WIB
+    expect(night.late).toBe(false);
+    // jadwal 15.21 lewat jauh tanpa sync → tertunda (Chrome mati / laptop tidur)
+    const late = autoPlan(last, a, t("2026-12-10T16:40:00+07:00"), TZ2);
+    expect(late.late).toBe(true);
+    expect(autoPlan(last, { ...a, enabled: false }, t("2026-12-10T16:40:00+07:00"), TZ2).next).toBe(null);
+  });
+  it("coverageGaps: hari lebih lama dari jangkauan dipisah dari celah yang diisi otomatis", () => {
+    const days: Record<string, "full" | "partial"> = {};
+    for (const d of ["2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"]) days[d] = "full";
+    const snap = {
+      lastSync: 1,
+      channels: [{ key: "wa", label: "WhatsApp", short: "WA", color: "", soft: "", source: "manychat" }],
+      coverage: { wa: { days: { ...days, "2026-11-28": "partial" as const }, until: 1 } },
+    } as Parameters<typeof coverageGaps>[0];
+    const g = coverageGaps(snap, "2026-11-01", "2026-11-30", "2026-12-10", 14);
+    expect(g.reach).toBe("2026-11-27");
+    expect(g.old[0].days[0]).toBe("2026-11-01");
+    expect(g.old[0].days.slice(-1)[0]).toBe("2026-11-25"); // 26 Nov sudah lengkap
+    expect(g.recent).toEqual([{ channel: "wa", days: ["2026-11-28"] }]);
+    // jangkauan 45 hari: semuanya masuk jangkauan
+    expect(coverageGaps(snap, "2026-11-01", "2026-11-30", "2026-12-10", 45).old).toEqual([]);
   });
 });

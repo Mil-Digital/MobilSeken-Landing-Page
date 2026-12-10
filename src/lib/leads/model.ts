@@ -66,6 +66,8 @@ export type Snapshot = {
   leads: Lead[];
   /** v1.2.2+: aturan nama "bukan lead" di extension. */
   excludeNames?: string[];
+  /** v1.2.3+: "Jangkauan mundur saat sync" (hari). Hari lebih lama dari ini tidak diambil otomatis. */
+  lookbackDays?: number;
   /** v1.2.2+: perangkat (Chrome) yang mengirim snapshot ini = perangkat utama. */
   device?: DeviceInfo | null;
 };
@@ -354,4 +356,61 @@ export function leadsCSV(evs: LeadEvent[], tz: string, label: (c: ChannelKey) =>
     ];
   });
   return toCSV(header, rows);
+}
+
+// ───────── auto-sync & jangkauan sync
+
+/** Pilihan "Jangkauan mundur saat sync" (extension membatasi 1–90 hari). */
+export const LOOKBACK_OPTS = [7, 14, 30, 45, 60, 90] as const;
+
+/**
+ * Perkiraan jadwal auto-sync dari waktu auto-sync terakhir: alarm extension berdetak tiap N menit dan
+ * dilewati di luar jam aktif, jadi fase detaknya tetap. late = jadwal berikutnya sudah lewat jauh
+ * (Chrome di perangkat utama kemungkinan mati / tidur).
+ */
+export function autoPlan(
+  lastAuto: number | null,
+  a: { enabled: boolean; minutes: number; startHour: number; endHour: number },
+  now: number,
+  tz: string,
+): { next: number | null; late: boolean; due: number | null } {
+  if (!a.enabled || !lastAuto || !(a.minutes > 0)) return { next: null, late: false, due: null };
+  const iv = a.minutes * MIN;
+  const inHours = (t: number) => {
+    const h = parts(t, tz).h;
+    return h >= a.startHour && h < a.endHour;
+  };
+  let due = lastAuto + iv;
+  for (let i = 0; i < 3000 && !inHours(due); i++) due += iv;
+  const late = now > due + Math.max(10 * MIN, iv / 2);
+  let next = due;
+  for (let i = 0; i < 6000 && (next < now || !inHours(next)); i++) next += iv;
+  return { next, late, due };
+}
+
+/**
+ * Hari yang datanya belum lengkap dalam periode [from, to] (sampai kemarin): recent = masih dalam jangkauan
+ * sync (diisi otomatis), old = lebih lama dari jangkauan (perlu jangkauan mundur dinaikkan).
+ */
+export function coverageGaps(
+  snap: Pick<Snapshot, "coverage" | "channels" | "lastSync">,
+  from: string,
+  to: string,
+  today: string,
+  lookbackDays: number,
+) {
+  const recent: { channel: ChannelKey; days: string[] }[] = [];
+  const old: { channel: ChannelKey; days: string[] }[] = [];
+  const end = to < today ? to : addDays(today, -1);
+  if (!snap.lastSync || from > end) return { recent, old, reach: addDays(today, -(lookbackDays - 1)) };
+  const reach = addDays(today, -(lookbackDays - 1));
+  for (const c of snap.channels) {
+    const cov = snap.coverage[c.key]?.days ?? {};
+    const miss = dayRange(from, end).filter((d) => cov[d] !== "full");
+    const o = miss.filter((d) => d < reach);
+    const r = miss.filter((d) => d >= reach);
+    if (r.length) recent.push({ channel: c.key, days: r });
+    if (o.length) old.push({ channel: c.key, days: o });
+  }
+  return { recent, old, reach };
 }

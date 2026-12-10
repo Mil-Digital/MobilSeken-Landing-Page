@@ -49,6 +49,7 @@ export const IngestBody = z.object({
   reengageDays: z.number().int().min(0).max(365).catch(0),
   /** Aturan nama "bukan lead" di extension — ikut disalin saat pindah perangkat utama. */
   excludeNames: z.array(z.string().max(80)).max(500).optional().catch(undefined),
+  lookbackDays: z.number().int().min(1).max(90).optional().catch(undefined),
   detectAds: z.boolean().catch(true),
   autoSync: z
     .object({ enabled: z.boolean(), minutes: z.number(), startHour: z.number(), endHour: z.number() })

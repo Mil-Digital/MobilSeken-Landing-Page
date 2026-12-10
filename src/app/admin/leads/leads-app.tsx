@@ -9,6 +9,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import {
   addDays,
   applyEdits,
+  autoPlan,
+  coverageGaps,
   coveredUntilAll,
   daily,
   dailyCSV,
@@ -27,6 +29,7 @@ import {
   ID_MONTHS_LONG,
   kpis,
   leadsCSV,
+  LOOKBACK_OPTS,
   PRESETS,
   presetRange,
   rangeText,
@@ -44,23 +47,27 @@ import {
 import { editLead } from "./actions";
 import { DailyChart } from "./chart";
 import { DatePicker, type PickerPreset } from "./date-picker";
-import { EXT_MIN, extSend, extStatus, versionAtLeast, type ExtStatus } from "./extension";
+import { EXT_MIN, extSend, extStatus, versionAtLeast, type ExtSettingsRes, type ExtStatus } from "./extension";
+import { GuideView } from "./guide";
 import { Icon } from "./icons";
 import { SettingsTab } from "./settings-tab";
 
 type Snap = Snapshot & { receivedAt: number };
 type Ev = LeadEvent & { excluded?: boolean };
-type Tab = "daily" | "board" | "list" | "calendar" | "sync" | "settings";
+type Tab = "daily" | "board" | "list" | "calendar" | "sync" | "settings" | "guide";
 type ListState = { q: string; ch: ChannelKey[]; acc: string; ex: boolean; page: number; day: string | null };
 
-const TABS: { key: Tab; icon: string; label: string }[] = [
-  { key: "daily", icon: "chart", label: "Harian" },
-  { key: "board", icon: "board", label: "Papan" },
-  { key: "list", icon: "list", label: "Daftar" },
-  { key: "calendar", icon: "calendar", label: "Kalender" },
-  { key: "sync", icon: "sync", label: "Channel & Sync" },
-  { key: "settings", icon: "sliders", label: "Pengaturan" },
+// side = nama di sidebar (desktop); label = nama di tab ringkas (layar kecil)
+const TABS: { key: Tab; icon: string; label: string; side: string; group: "data" | "src"; sub?: string }[] = [
+  { key: "daily", icon: "overview", label: "Harian", side: "Overview", group: "data" },
+  { key: "board", icon: "board", label: "Papan", side: "Papan", group: "data" },
+  { key: "list", icon: "users", label: "Daftar", side: "Daftar Leads", group: "data" },
+  { key: "calendar", icon: "calendar", label: "Kalender", side: "Kalender", group: "data" },
+  { key: "sync", icon: "sync", label: "Channel & Sync", side: "Channel & Sync", group: "src", sub: "Status extension, kelengkapan data per hari, dan riwayat sync." },
+  { key: "settings", icon: "sliders", label: "Pengaturan", side: "Pengaturan", group: "src", sub: "Pengaturan extension MS Leads Tracker di Chrome ini." },
+  { key: "guide", icon: "help", label: "Panduan", side: "Panduan", group: "src", sub: "Cara kerja, definisi lead, auto-sync, dan pindah perangkat." },
 ];
+const DATA_TABS = new Set<Tab>(["daily", "board", "list", "calendar"]);
 const SEG = PRESETS.filter((p) => p.key !== "lastmonth");
 const SOURCE_ORDER = ["manychat", "meta", "olx"] as const;
 const SOURCE_NOTE: Record<string, string> = {
@@ -168,6 +175,19 @@ export function LeadsApp({
   const [busy, setBusy] = useState<string | null>(null);
   const dpBtn = useRef<HTMLButtonElement>(null);
   const leadDpBtn = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (!searchRef.current || !searchRef.current.offsetParent) return; // sidebar tersembunyi (layar kecil)
+      e.preventDefault();
+      searchRef.current.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
 
   const toast = useCallback((m: string) => {
     setToastMsg(m);
@@ -353,7 +373,7 @@ export function LeadsApp({
     setDiag((d) => ({ ...d, [src]: r ?? { ok: false, error: "Extension tidak merespons" } }));
   }
 
-  async function startSync(sources?: string[]) {
+  async function startSync(sources?: string[], okMsg?: string) {
     if (demo) return toast("Mode contoh — sync tidak tersedia");
     if (!extOk) return toast(ext && ext.error ? ext.error : "Extension tidak terdeteksi. Buka halaman ini di Chrome yang terpasang MS Leads Tracker.");
     if (syncing) return;
@@ -362,8 +382,33 @@ export function LeadsApp({
     setBusy(null);
     if (!r) toast("Extension tidak merespons");
     else if (r.ok === false) toast(r.error || "Sync gagal dimulai");
-    else toast("Sync dimulai — jendela inbox akan terbuka di Chrome");
+    else toast(okMsg ?? "Sync dimulai — jendela inbox akan terbuka di Chrome");
     kickRef.current();
+  }
+  /** Ambil data lama: naikkan "Jangkauan mundur" extension sampai tanggal itu, lalu sync penuh. */
+  async function backfill(fromDay: string) {
+    if (demo) return toast("Mode contoh — sync tidak tersedia");
+    if (!extModern) return toast(extOk ? `Perbarui extension ke versi ${EXT_MIN} dulu` : "Buka halaman ini di Chrome perangkat utama (yang terpasang extension)");
+    if (notPrimary) return toast("Chrome ini bukan perangkat utama — ambil data dari Chrome perangkat utama");
+    const need = dayRange(fromDay, today).length;
+    if (need > 90) return toast("Maksimal 90 hari ke belakang");
+    setBusy("backfill");
+    const r = await extSend<ExtSettingsRes>({ type: "getSettings" }, 6000);
+    if (!r?.ok) {
+      setBusy(null);
+      return toast("Pengaturan extension tidak terbaca");
+    }
+    const st = r.settings;
+    if (st.lookbackDays < need) {
+      st.lookbackDays = LOOKBACK_OPTS.find((v) => v >= need) ?? 90;
+      const w = await extSend<{ ok: boolean; error?: string }>({ type: "saveSettings", settings: st }, 10_000);
+      if (!w?.ok) {
+        setBusy(null);
+        return toast(`Gagal mengubah jangkauan: ${w?.error ?? "extension tidak merespons"}`);
+      }
+    }
+    setBusy(null);
+    await startSync(undefined, `Mengambil data sejak ${fmtDay(fromDay)} (jangkauan ${st.lookbackDays} hari) — bisa 10–20 menit, jangan tutup jendela inbox`);
   }
   async function cancelSync() {
     await extSend({ type: "cancelSync" });
@@ -562,20 +607,13 @@ export function LeadsApp({
     }
     return out;
   })();
-  const gaps = (() => {
-    const out: string[] = [];
-    if (!snapshot.lastSync) return out;
-    const end = to < today ? to : addDays(today, -1);
-    for (const c of channels) {
-      const days = Object.keys(snapshot.coverage[c.key]?.days ?? {}).sort();
-      if (!days.length) continue;
-      const start = from > days[0] ? from : days[0];
-      if (start > end) continue;
-      const miss = dayRange(start, end).filter((d) => snapshot.coverage[c.key]?.days[d] !== "full");
-      if (miss.length) out.push(`${c.label} (${miss.length === 1 ? fmtDay(miss[0]) : `${miss.length} hari`})`);
-    }
-    return out;
-  })();
+  // celah data: dalam jangkauan sync (diisi otomatis) vs lebih lama dari jangkauan (perlu diambil)
+  const lookback = snapshot.lookbackDays ?? 14;
+  const cg = coverageGaps({ ...snapshot, channels }, from, to, today, lookback);
+  const gaps = cg.recent.map((g) => `${label(g.channel)} (${g.days.length === 1 ? fmtDay(g.days[0]) : `${g.days.length} hari`})`);
+  const oldFrom = cg.old.length ? cg.old.map((g) => g.days[0]).sort()[0] : null;
+  const oldTo = cg.old.length ? cg.old.map((g) => g.days[g.days.length - 1]).sort().slice(-1)[0] : null;
+  const oldNeed = oldFrom ? dayRange(oldFrom, today).length : 0;
   const stale = now - snapshot.receivedAt > 3 * HOUR;
 
   function banner() {
@@ -644,6 +682,24 @@ export function LeadsApp({
           <button className="btn sm" onClick={() => setTab("sync")}>
             Lihat
           </button>
+        </div>
+      );
+    if (oldFrom && oldTo)
+      return (
+        <div className="banner warn">
+          <span className="bi">
+            <Icon name="calendar" size={16} />
+          </span>
+          <div className="bt">
+            <b>Data {oldFrom === oldTo ? fmtDay(oldFrom) : `${fmtDay(oldFrom)} – ${fmtDay(oldTo)}`} belum diambil</b> untuk{" "}
+            {cg.old.map((g) => label(g.channel)).join(", ")}. Sync hanya membaca mundur {lookback} hari
+            {oldNeed > 90 ? "; data lebih dari 90 hari ke belakang tidak bisa diambil lagi." : ", jadi hari yang lebih lama tidak pernah dibaca."}
+          </div>
+          {oldNeed <= 90 && (
+            <button className="btn sm dark" onClick={() => backfill(oldFrom)} disabled={busy === "backfill" || syncing} title="Naikkan jangkauan mundur lalu sync penuh">
+              {busy === "backfill" ? "Menyiapkan…" : `Ambil data sejak ${fmtDay(oldFrom)}`}
+            </button>
+          )}
         </div>
       );
     if (gaps.length)
@@ -1711,151 +1767,300 @@ export function LeadsApp({
     );
   }
 
-  const segOn = SEG.some((p) => p.key === period.preset);
-  return (
-    <div className="lt-panel">
-      <div className="hello">
-        <div>
-          <h1>Leads Chat</h1>
-          <p>
-            Chat asli yang masuk per channel per hari — dicatat extension MS Leads Tracker dari inbox (bukan klik tombol). <span className="muted">{rangeText(from, to)}</span>
-          </p>
+  // ───────── sidebar (seperti dashboard extension): navigasi + status auto-sync
+  function autoSyncCard() {
+    const snap = snapshot!;
+    const live = extOk && !notPrimary;
+    const a = (live && ext!.autoSync) || snap.autoSync;
+    const ls = Math.max(snap.lastSync ?? 0, live ? (ext!.lastSync ?? 0) : 0) || null;
+    const lastAuto = snap.syncLog.find((x) => x.trigger === "auto")?.startedAt ?? null;
+    const plan = autoPlan(lastAuto, a, now, tz);
+    const p2 = (n: number) => String(n).padStart(2, "0");
+    const dev = primaryDev?.name;
+    let tone = "ok";
+    let title = "Auto-sync aktif";
+    if (syncing) {
+      tone = "busy";
+      title = "Sync berjalan…";
+    } else if (!a.enabled) {
+      tone = "";
+      title = "Auto-sync mati";
+    } else if (plan.late) {
+      tone = "warn";
+      title = "Auto-sync tertunda";
+    }
+    // hari ini cukup jamnya supaya muat di sidebar
+    const when = (ms: number) => (dayKey(ms, tz) === today ? fmtTime(ms, tz) : fmtDateTime(ms, tz));
+    const nextTxt = plan.next ? (dayKey(plan.next, tz) === today ? `±${fmtTime(plan.next, tz)}` : `besok ±${fmtTime(plan.next, tz)}`) : null;
+    return (
+      <div className="autosync" aria-live="polite">
+        <div className="as-h">
+          <span className={cx("dot", tone)} />
+          <b>{title}</b>
         </div>
-        <div className="period">
-          <div className="seg" role="group" aria-label="Periode">
-            {SEG.map((p) => (
-              <button key={p.key} className={period.preset === p.key ? "on" : ""} onClick={() => applyPeriod(p.key, from, to)}>
-                {p.seg}
+        <ul className="as-l">
+          <li>{a.enabled ? `Tiap ${a.minutes} menit · ${p2(a.startHour)}.00–${p2(a.endHour)}.00` : "Hanya lewat Sync Sekarang"}</li>
+          <li>
+            <span>Terakhir</span> {ls ? `${when(ls)} · ${fmtAgo(ls, now)}` : "belum pernah"}
+          </li>
+          {a.enabled && nextTxt && !syncing && (
+            <li>
+              <span>Berikutnya</span> {nextTxt}
+            </li>
+          )}
+          <li>
+            <span>Lengkap s/d</span> {cuAll ? when(cuAll) : "-"}
+          </li>
+          <li>
+            <span>Jangkauan</span> {lookback} hari ke belakang
+          </li>
+        </ul>
+        <p className="as-note">
+          {plan.late && plan.due
+            ? `Jadwal ${fmtTime(plan.due, tz)} belum jalan — pastikan Chrome ${dev ? `di ${dev} ` : ""}menyala & laptop tidak tidur.`
+            : `Berjalan sendiri di Chrome ${dev ? `${dev} (perangkat utama)` : "yang terpasang extension"} selama menyala.`}
+        </p>
+      </div>
+    );
+  }
+  function deviceCard() {
+    const v =
+      ext === undefined
+        ? "Mencari extension…"
+        : !extOk
+          ? "Extension tidak ada di browser ini — data tetap tampil."
+          : notPrimary
+            ? `Extension v${ext!.version} · bukan perangkat utama`
+            : `Extension v${ext!.version} · ${thisDev && primaryDev && thisDev.id === primaryDev.id ? "perangkat utama" : "terhubung"}`;
+    return (
+      <button type="button" className="side-dev" onClick={() => setTab("sync")} title="Lihat status extension">
+        <span className="av">
+          <Icon name="plug" size={15} />
+        </span>
+        <span>
+          <b>{thisDev ? `Chrome ini · ${thisDev.name}` : "Browser ini"}</b>
+          <small>{v}</small>
+        </span>
+      </button>
+    );
+  }
+  function sidebar() {
+    const item = (t: (typeof TABS)[number]) => {
+      const badge = t.key === "sync" ? (issues.length ? String(issues.length) : notPrimary || oldExtBlocked ? "!" : null) : null;
+      return (
+        <button key={t.key} type="button" className={cx("nav-i", tab === t.key && "on")} aria-current={tab === t.key ? "page" : undefined} onClick={() => setTab(t.key)}>
+          <Icon name={t.icon} size={17} />
+          {t.side}
+          {badge && <span className="cnt">{badge}</span>}
+        </button>
+      );
+    };
+    return (
+      <aside className="lt-side" aria-label="Navigasi Leads Chat">
+        <label className="side-search">
+          <Icon name="search" size={15} />
+          <input
+            ref={searchRef}
+            type="search"
+            placeholder="Cari nama / unit…"
+            autoComplete="off"
+            aria-label="Cari lead"
+            value={list.q}
+            onChange={(e) => {
+              const q = e.target.value;
+              setList((x) => ({ ...x, q, page: 0 }));
+              if (tab !== "list") setTab("list");
+            }}
+          />
+          <kbd>/</kbd>
+        </label>
+        <nav>
+          <div className="nav-h">Laporan</div>
+          {TABS.filter((t) => t.group === "data").map(item)}
+          <div className="nav-h">Sumber data</div>
+          {TABS.filter((t) => t.group === "src").map(item)}
+        </nav>
+        <div className="side-foot">
+          {autoSyncCard()}
+          {!demo && deviceCard()}
+        </div>
+      </aside>
+    );
+  }
+
+  const segOn = SEG.some((p) => p.key === period.preset);
+  const dataView = DATA_TABS.has(tab);
+  const cur = TABS.find((t) => t.key === tab)!;
+  return (
+    <div className="lt-shell">
+      {sidebar()}
+      <div className="lt-panel">
+          <div className="hello">
+            {dataView ? (
+              <div>
+                <h1>Leads Chat</h1>
+                <p>
+                  Chat asli yang masuk per channel per hari — dicatat extension MS Leads Tracker dari inbox (bukan klik tombol). <span className="muted">{rangeText(from, to)}</span>
+                </p>
+              </div>
+            ) : (
+              <div>
+                <div className="crumb">
+                  Leads Chat <Icon name="chevR" size={12} /> <span>{cur.side}</span>
+                </div>
+                <h1>{cur.side}</h1>
+                <p>{cur.sub}</p>
+              </div>
+            )}
+            <div className="period">
+              {dataView && (
+                <>
+                  <div className="seg" role="group" aria-label="Periode">
+                    {SEG.map((p) => (
+                      <button key={p.key} className={period.preset === p.key ? "on" : ""} onClick={() => applyPeriod(p.key, from, to)}>
+                        {p.seg}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    ref={dpBtn}
+                    type="button"
+                    className={cx("dp-btn", !segOn && "on")}
+                    onClick={() => setPicker(picker === "period" ? null : "period")}
+                    aria-haspopup="dialog"
+                    aria-expanded={picker === "period"}
+                    title="Pilih tanggal atau rentang"
+                  >
+                    <Icon name="calendar" size={15} />
+                    <span>{rangeText(from, to)}</span>
+                    <Icon name="chevD" size={14} />
+                  </button>
+                </>
+              )}
+              <button className="btn dark" onClick={() => startSync()} disabled={syncing || busy === "sync"} title={extOk ? "Sync semua inbox lewat extension" : "Butuh extension MS Leads Tracker di Chrome ini"}>
+                <Icon name="sync" size={15} className={syncing ? "spin" : undefined} />
+                {syncing ? "Sync…" : "Sync Sekarang"}
+              </button>
+            </div>
+          </div>
+          {demo && (
+            <div className="banner">
+              <span className="bi">
+                <Icon name="eye" size={16} />
+              </span>
+              <div className="bt">
+                <b>Mode contoh.</b> Data fiktif untuk melihat tampilan; koreksi tidak disimpan.
+              </div>
+            </div>
+          )}
+          {extOk && !extModern && (
+            <div className="banner warn">
+              <span className="bi">
+                <Icon name="alert" size={16} />
+              </span>
+              <div className="bt">
+                <b>Perbarui extension.</b> Versi terpasang {ext!.version}; untuk sambung otomatis, Pengaturan, dan Tes baca dari website butuh versi {EXT_MIN}. Buka <code>chrome://extensions</code> lalu klik reload pada MS Leads Tracker.
+              </div>
+            </div>
+          )}
+          {banner()}
+          <div className="mtabs seg" role="tablist" aria-label="Tampilan">
+            {TABS.map((t) => (
+              <button key={t.key} role="tab" aria-selected={tab === t.key} className={tab === t.key ? "on" : ""} onClick={() => setTab(t.key)}>
+                <Icon name={t.icon} size={15} />
+                {t.label}
               </button>
             ))}
           </div>
-          <button
-            ref={dpBtn}
-            type="button"
-            className={cx("dp-btn", !segOn && "on")}
-            onClick={() => setPicker(picker === "period" ? null : "period")}
-            aria-haspopup="dialog"
-            aria-expanded={picker === "period"}
-            title="Pilih tanggal atau rentang"
-          >
-            <Icon name="calendar" size={15} />
-            <span>{rangeText(from, to)}</span>
-            <Icon name="chevD" size={14} />
-          </button>
-          <button className="btn dark" onClick={() => startSync()} disabled={syncing || busy === "sync"} title={extOk ? "Sync semua inbox lewat extension" : "Butuh extension MS Leads Tracker di Chrome ini"}>
-            <Icon name="sync" size={15} className={syncing ? "spin" : undefined} />
-            {syncing ? "Sync…" : "Sync Sekarang"}
-          </button>
-        </div>
-      </div>
-      {demo && (
-        <div className="banner">
-          <span className="bi">
-            <Icon name="eye" size={16} />
-          </span>
-          <div className="bt">
-            <b>Mode contoh.</b> Data fiktif untuk melihat tampilan; koreksi tidak disimpan.
-          </div>
-        </div>
-      )}
-      {extOk && !extModern && (
-        <div className="banner warn">
-          <span className="bi">
-            <Icon name="alert" size={16} />
-          </span>
-          <div className="bt">
-            <b>Perbarui extension.</b> Versi terpasang {ext!.version}; untuk sambung otomatis, Pengaturan, dan Tes baca dari website butuh versi {EXT_MIN}. Buka <code>chrome://extensions</code> lalu klik reload pada MS Leads Tracker.
-          </div>
-        </div>
-      )}
-      {banner()}
-      <div className="kpis">
-        {kpiCard({ icon: "users", label: "Total leads", value: k.total.value, prev: k.total.prev, spark: k.total.spark, color: "#141414", ch: "all" })}
-        {channels.map((c) =>
-          kpiCard({ icon: c.key, label: c.label, value: k.byChannel[c.key].value, prev: k.byChannel[c.key].prev, spark: k.byChannel[c.key].spark, color: c.color, ch: c.key }),
-        )}
-      </div>
-      <div className="bar">
-        <div className="seg" role="tablist" aria-label="Tampilan">
-          {TABS.map((t) => (
-            <button key={t.key} role="tab" aria-selected={tab === t.key} className={tab === t.key ? "on" : ""} onClick={() => setTab(t.key)}>
-              <Icon name={t.icon} size={15} />
-              {t.label}
-            </button>
-          ))}
-        </div>
-        <div className="bar-r">
-          {k.approx > 0 && (
-            <span className="chip warn" title="Lead yang tanggal masuknya hanya bisa diperkirakan (waktu tampil di inbox melewati tengah malam).">
-              <Icon name="alert" size={12} />
-              {fmt(k.approx)} tanggal perkiraan
-            </span>
-          )}
-          <button className="ibtn" onClick={() => setTab("list")} title="Cari lead" aria-label="Cari lead">
-            <Icon name="search" size={16} />
-          </button>
-          <div className="split" style={{ position: "relative" }}>
-            <button className="btn dark" onClick={() => download(`leads-harian_${from}_${to}.csv`, dailyCSV(k.cur, label))}>
-              <Icon name="download" size={15} />
-              Ekspor
-            </button>
-            <button className="btn dark" aria-label="Pilihan ekspor" aria-expanded={menu} onClick={() => setMenu((x) => !x)}>
-              <Icon name="chevD" size={14} />
-            </button>
-            {menu && (
-              <div className="tip" style={{ position: "absolute", right: 0, left: "auto", top: "calc(100% + 6px)", transform: "none", pointerEvents: "auto", padding: 6, minWidth: 220, zIndex: 60 }}>
-                <button className="btn ghost sm" style={{ width: "100%", justifyContent: "flex-start", height: 32 }} onClick={() => download(`leads-harian_${from}_${to}.csv`, dailyCSV(k.cur, label))}>
-                  <Icon name="chart" size={14} />
-                  Rekap harian (CSV)
-                </button>
-                <button
-                  className="btn ghost sm"
-                  style={{ width: "100%", justifyContent: "flex-start", height: 32 }}
-                  onClick={() =>
-                    download(
-                      `daftar-leads_${from}_${to}.csv`,
-                      leadsCSV(
-                        evs.filter((e) => e.day >= from && e.day <= to).sort((a, b) => b.at - a.at),
-                        tz,
-                        label,
-                      ),
-                    )
-                  }
-                >
-                  <Icon name="list" size={14} />
-                  Daftar lead (CSV)
-                </button>
+          {dataView && (
+            <>
+              <div className="kpis">
+                {kpiCard({ icon: "users", label: "Total leads", value: k.total.value, prev: k.total.prev, spark: k.total.spark, color: "#141414", ch: "all" })}
+                {channels.map((c) =>
+                  kpiCard({ icon: c.key, label: c.label, value: k.byChannel[c.key].value, prev: k.byChannel[c.key].prev, spark: k.byChannel[c.key].spark, color: c.color, ch: c.key }),
+                )}
               </div>
-            )}
-          </div>
-        </div>
+              <div className="bar">
+                <h2 className="bar-t">
+                  <Icon name={cur.icon} size={17} />
+                  {cur.side}
+                </h2>
+                <div className="bar-r">
+                  {k.approx > 0 && (
+                    <span className="chip warn" title="Lead yang tanggal masuknya hanya bisa diperkirakan (waktu tampil di inbox melewati tengah malam).">
+                      <Icon name="alert" size={12} />
+                      {fmt(k.approx)} tanggal perkiraan
+                    </span>
+                  )}
+                  <button className="ibtn" onClick={() => setTab("list")} title="Cari lead" aria-label="Cari lead">
+                    <Icon name="search" size={16} />
+                  </button>
+                  <div className="split" style={{ position: "relative" }}>
+                    <button className="btn dark" onClick={() => download(`leads-harian_${from}_${to}.csv`, dailyCSV(k.cur, label))}>
+                      <Icon name="download" size={15} />
+                      Ekspor
+                    </button>
+                    <button className="btn dark" aria-label="Pilihan ekspor" aria-expanded={menu} onClick={() => setMenu((x) => !x)}>
+                      <Icon name="chevD" size={14} />
+                    </button>
+                    {menu && (
+                      <div className="tip" style={{ position: "absolute", right: 0, left: "auto", top: "calc(100% + 6px)", transform: "none", pointerEvents: "auto", padding: 6, minWidth: 220, zIndex: 60 }}>
+                        <button className="btn ghost sm" style={{ width: "100%", justifyContent: "flex-start", height: 32 }} onClick={() => download(`leads-harian_${from}_${to}.csv`, dailyCSV(k.cur, label))}>
+                          <Icon name="chart" size={14} />
+                          Rekap harian (CSV)
+                        </button>
+                        <button
+                          className="btn ghost sm"
+                          style={{ width: "100%", justifyContent: "flex-start", height: 32 }}
+                          onClick={() =>
+                            download(
+                              `daftar-leads_${from}_${to}.csv`,
+                              leadsCSV(
+                                evs.filter((e) => e.day >= from && e.day <= to).sort((a, b) => b.at - a.at),
+                                tz,
+                                label,
+                              ),
+                            )
+                          }
+                        >
+                          <Icon name="list" size={14} />
+                          Daftar lead (CSV)
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+          {tab === "daily" && viewDaily(k.cur)}
+          {tab === "board" && viewBoard()}
+          {tab === "list" && viewList()}
+          {tab === "calendar" && viewCalendar()}
+          {tab === "sync" && viewSync()}
+          {tab === "settings" && (
+            <SettingsTab ext={ext} demo={demo} tz={tz} toast={toast} onPair={() => pair(false)} pairing={busy === "pair"} onPushed={() => router.refresh()} />
+          )}
+          {tab === "guide" && <GuideView />}
+          {drawerView()}
+          {picker === "period" && (
+            <DatePicker
+              anchor={dpBtn}
+              from={from}
+              to={to}
+              max={today}
+              presets={pickerPresets}
+              counts={pickerCounts}
+              total={pickerTotal}
+              onApply={(key, a, b) => {
+                setPicker(null);
+                applyPeriod(key, a, b);
+              }}
+              onClose={() => setPicker(null)}
+            />
+          )}
+          {toastMsg && <div className="toast">{toastMsg}</div>}
       </div>
-      {tab === "daily" && viewDaily(k.cur)}
-      {tab === "board" && viewBoard()}
-      {tab === "list" && viewList()}
-      {tab === "calendar" && viewCalendar()}
-      {tab === "sync" && viewSync()}
-      {tab === "settings" && (
-        <SettingsTab ext={ext} demo={demo} tz={tz} toast={toast} onPair={() => pair(false)} pairing={busy === "pair"} onPushed={() => router.refresh()} />
-      )}
-      {drawerView()}
-      {picker === "period" && (
-        <DatePicker
-          anchor={dpBtn}
-          from={from}
-          to={to}
-          max={today}
-          presets={pickerPresets}
-          counts={pickerCounts}
-          total={pickerTotal}
-          onApply={(key, a, b) => {
-            setPicker(null);
-            applyPeriod(key, a, b);
-          }}
-          onClose={() => setPicker(null)}
-        />
-      )}
-      {toastMsg && <div className="toast">{toastMsg}</div>}
     </div>
   );
 }
