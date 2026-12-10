@@ -1204,7 +1204,14 @@ export function LeadsApp({
                         <div className="chips">
                           {ev.re && <span className="chip info">Kembali chat</span>}
                           {l.adReply && <span className="chip info">Iklan</span>}
-                          {ev.excluded && <span className="chip bad">Dikeluarkan</span>}
+                          {ev.excluded &&
+                            (l.excluded === "dup" ? (
+                              <span className="chip warn" title="Orang yang sama sudah tercatat sebagai lead lain — tidak dihitung">
+                                Dobel
+                              </span>
+                            ) : (
+                              <span className="chip bad">Dikeluarkan</span>
+                            ))}
                           {l.pendingEdit && (
                             <span className="chip" title="Koreksi dari website menunggu diterapkan extension">
                               Menunggu sync
@@ -1635,6 +1642,23 @@ export function LeadsApp({
   }
 
   // ───────── drawer detail lead
+  /** Pengaman dobel extension: tunjukkan lead yang dipertahankan (bisa diklik). */
+  function dupText(l: Lead) {
+    const o = l.dupOf ? leadByKey.get(l.dupOf) : undefined;
+    return (
+      <>
+        Dobel dengan{" "}
+        {o ? (
+          <button type="button" className="linkbtn" onClick={() => setDrawer(o.key)}>
+            {o.name || "—"} · {label(o.channel)} · {fmtDay(o.day)}
+          </button>
+        ) : (
+          "lead lain"
+        )}{" "}
+        — orang yang sama sudah tercatat, jadi tidak dihitung dua kali. Bila ternyata orang berbeda, klik <b>Hitung lagi</b>.
+      </>
+    );
+  }
   function drawerView() {
     const l = drawer ? leadByKey.get(drawer) : null;
     if (!l) return null;
@@ -1688,11 +1712,18 @@ export function LeadsApp({
                   <dd>{l.reeng.map((r) => `${fmtDay(r.day)} (diam ${r.gapDays} hr)`).join(", ")}</dd>
                 </>
               )}
-              {l.excluded && (
+              {l.excluded === "dup" ? (
                 <>
-                  <dt>Dikeluarkan</dt>
-                  <dd>{l.excluded === "rule" ? 'Nama cocok daftar "Bukan lead" di extension' : l.excluded === "web" ? "Dari website" : "Manual"}</dd>
+                  <dt>Tidak dihitung</dt>
+                  <dd>{dupText(l)}</dd>
                 </>
+              ) : (
+                l.excluded && (
+                  <>
+                    <dt>Dikeluarkan</dt>
+                    <dd>{l.excluded === "rule" ? 'Nama cocok daftar "Bukan lead" di extension' : l.excluded === "web" ? "Dari website" : "Manual"}</dd>
+                  </>
+                )
               )}
             </dl>
             {l.snippet && (

@@ -35,7 +35,9 @@ const LeadIn = z.object({
   lastActive: MS.nullish().transform((v) => v ?? null),
   firstSeen: MS.nullish().transform((v) => v ?? null),
   counted: z.boolean(),
-  excluded: z.enum(["user", "rule", "web"]).nullish().transform((v) => v ?? null),
+  excluded: z.enum(["user", "rule", "web", "dup"]).nullish().catch(null).transform((v) => v ?? null),
+  /** excluded "dup": key lead yang dipertahankan (orang yang sama). */
+  dupOf: text(300),
   manualDay: DAYKEY.nullish().transform((v) => v ?? null),
   reeng: z.array(z.object({ at: MS, gapDays: z.number().int(), day: DAYKEY, certain: z.boolean() })).max(60).catch([]),
 });

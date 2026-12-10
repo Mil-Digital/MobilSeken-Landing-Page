@@ -35,8 +35,12 @@ export type Lead = {
   firstSeen: number | null;
   /** Dihitung sebagai lead (channel aktif, tidak dikeluarkan). */
   counted: boolean;
-  /** user = dikeluarkan manual, rule = nama cocok daftar "Bukan lead", web = dikeluarkan dari website. */
-  excluded: "user" | "rule" | "web" | null;
+  /**
+   * user = dikeluarkan manual, rule = nama cocok daftar "Bukan lead", web = dikeluarkan dari website,
+   * dup = pengaman dobel extension: orang yang sama sudah tercatat sebagai lead lain (dupOf).
+   */
+  excluded: "user" | "rule" | "web" | "dup" | null;
+  dupOf?: string | null;
   manualDay: string | null;
   reeng: { at: number; gapDays: number; day: string; certain: boolean }[];
   /** Ada edit dari website yang belum diterapkan extension. */
@@ -189,6 +193,14 @@ export function presetRange(key: string, today: string): [string, string] | null
 
 // ───────────── edit dari website ─────────────
 
+/**
+ * Sama dengan lib/report.js extension: lead yang baru terbaca > 36 jam setelah waktunya (mis. "ambil data lama")
+ * bertanggal chat TERAKHIR saat itu, bukan chat pertama — kecuali sumbernya waktu dibuat (ManyChat subscribed).
+ */
+export function lateSeen(l: Pick<Lead, "timeSrc" | "firstSeen" | "end">): boolean {
+  return !/^created/.test(l.timeSrc ?? "") && !!l.firstSeen && l.firstSeen - l.end > 36 * 3600 * 1000;
+}
+
 /** Terapkan edit website (belum diterapkan extension) ke lead dari snapshot. */
 export function applyEdits(leads: Lead[], edits: LeadEdit[], tz: string): Lead[] {
   if (!edits.length) return leads;
@@ -214,7 +226,13 @@ export function applyEdits(leads: Lead[], edits: LeadEdit[], tz: string): Lead[]
       n.day = d.day;
       n.certain = d.certain;
       n.manualDay = null;
-      n.accuracy = l.precision === "exact" ? { level: "exact", label: "Tepat" } : d.certain ? { level: "good", label: "Tanggal pasti" } : { level: "approx", label: "Perkiraan (±1 hari)" };
+      n.accuracy = lateSeen(l)
+        ? { level: "approx", label: "Perkiraan (chat terakhir)" }
+        : l.precision === "exact"
+          ? { level: "exact", label: "Tepat" }
+          : d.certain
+            ? { level: "good", label: "Tanggal pasti" }
+            : { level: "approx", label: "Perkiraan (±1 hari)" };
     }
     return n;
   });

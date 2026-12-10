@@ -166,6 +166,9 @@ describe("leads model: edit dari website", () => {
     expect(c).toMatchObject({ day: "2026-12-07", manualDay: null, certain: true });
     expect(c.accuracy.level).toBe("exact");
     expect(base[0].counted).toBe(true); // data asli tidak diubah
+    // tanggal manual dihapus dari lead yang baru terbaca 3 hari kemudian → kembali "perkiraan (chat terakhir)"
+    const late = applyEdits([{ ...base[2], timeSrc: "activity:exact", firstSeen: base[2].end + 3 * 864e5 }], [{ key: "c", excluded: null, day: "", at: 4 }], TZ);
+    expect(late[0].accuracy).toEqual({ level: "approx", label: "Perkiraan (chat terakhir)" });
   });
   it("tanpa edit = array yang sama", () => {
     expect(applyEdits(base, [], TZ)).toBe(base);
@@ -210,6 +213,17 @@ describe("ingest", () => {
     expect(IngestBody.safeParse({ ...snap, leads: [{ ...l0, day: "9-12-2026" }] }).success).toBe(false);
     const r = IngestBody.safeParse({ ...snap, leads: [{ ...l0, snippet: "x".repeat(5000) }] });
     expect(r.success && r.data.leads[0].snippet?.length).toBe(200);
+  });
+  it("pengaman dobel (v1.2.4): status dup & lead yang dipertahankan ikut tersimpan; status asing tidak menolak kiriman", () => {
+    const { receivedAt: _r, ...snap } = demoSnapshot(now);
+    const [l0, l1] = snap.leads;
+    const r = IngestBody.safeParse({ ...snap, leads: [l0, { ...l1, counted: false, excluded: "dup", dupOf: l0.key }] });
+    expect(r.success).toBe(true);
+    if (!r.success) return;
+    expect(r.data.leads[1]).toMatchObject({ counted: false, excluded: "dup", dupOf: l0.key });
+    expect(r.data.leads[0].dupOf).toBe(null);
+    const odd = IngestBody.safeParse({ ...snap, leads: [{ ...l0, excluded: "masa-depan" }] });
+    expect(odd.success && odd.data.leads[0].excluded).toBe(null);
   });
   it("identitas perangkat & takeover: ikut divalidasi, takeover tidak disimpan, extension lama tetap lolos", () => {
     const { receivedAt: _r, ...snap } = demoSnapshot(now);

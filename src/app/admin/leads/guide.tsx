@@ -78,7 +78,26 @@ export function GuideView() {
             awal yang pernah terlihat di inbox. Kontak lama yang chat lagi
             setelah lama diam tercatat di tanggal chat yang terlihat pertama
             kali, karena inbox Meta hanya menampilkan waktu chat terakhir.
-            WhatsApp (API ManyChat) dan OLX memakai tanggal asli.
+            WhatsApp (API ManyChat) memakai tanggal asli.
+          </li>
+          <li>
+            Lead yang baru terbaca lebih dari 36 jam setelah chat-nya (mis.
+            lewat <b>Ambil data sejak …</b>) diberi label{" "}
+            <b>Perkiraan (chat terakhir)</b>: yang tercatat adalah chat
+            terakhir saat itu, jadi chat pertamanya bisa lebih awal, dan kontak
+            lama yang masih chat di periode itu ikut terhitung. Angka hari-hari
+            seperti ini cenderung sedikit lebih tinggi dari hitungan manual
+            &quot;lead baru&quot;.
+          </li>
+          <li>
+            <b>Pengaman dobel.</b> Satu orang dihitung sekali. Catatan yang
+            hampir pasti orang yang sama dengan lead lain diberi label{" "}
+            <b>Dobel</b> dan tidak dihitung: bacaan layar dari chat yang sudah
+            tercatat dengan ID, nomor WA atau username yang sama, atau nama
+            lengkap yang sama persis (termasuk Instagram ↔ Messenger) dalam 7
+            hari. Nama bawaan seperti &quot;Instagram User&quot; tidak dipakai
+            untuk mencocokkan. Bila ternyata orang berbeda, buka lead-nya lalu
+            klik <b>Hitung lagi</b>.
           </li>
         </ul>
         <h2>Pindah ke komputer lain</h2>
