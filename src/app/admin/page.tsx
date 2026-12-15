@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { demoReport } from "@/lib/analytics/demo";
 import { emptyReport, getReport, RANGES, type Delta, type GeoRow, type NamedRow, type Range, type Report } from "@/lib/analytics/report";
+import { PROVINCE } from "@/lib/analytics/province";
 import { LineChart, RadialHours } from "./laporan/charts";
 import { PIXEL_ID } from "@/lib/meta/events";
 import { CATEGORIES } from "@/lib/category";
@@ -59,15 +60,6 @@ const BUTTON: Record<string, string> = {
   photo_open: "Foto layar penuh",
 };
 const PLATFORM: Record<string, string> = { instagram: "Instagram", facebook: "Facebook", messenger: "Messenger", audience_network: "Audience Network", threads: "Threads" };
-/** Kode provinsi ISO 3166-2:ID dari header lokasi Vercel. */
-const PROVINCE: Record<string, string> = {
-  AC: "Aceh", BA: "Bali", BB: "Bangka Belitung", BE: "Bengkulu", BT: "Banten", GO: "Gorontalo", JA: "Jambi", JB: "Jawa Barat",
-  JI: "Jawa Timur", JK: "DKI Jakarta", JT: "Jawa Tengah", KB: "Kalimantan Barat", KI: "Kalimantan Timur", KR: "Kepulauan Riau",
-  KS: "Kalimantan Selatan", KT: "Kalimantan Tengah", KU: "Kalimantan Utara", LA: "Lampung", MA: "Maluku", MU: "Maluku Utara",
-  NB: "NTB", NT: "NTT", PA: "Papua", PB: "Papua Barat", RI: "Riau", SA: "Sulawesi Utara", SB: "Sumatera Barat",
-  SG: "Sulawesi Tenggara", SN: "Sulawesi Selatan", SR: "Sulawesi Barat", SS: "Sumatera Selatan", ST: "Sulawesi Tengah",
-  SU: "Sumatera Utara", YO: "DI Yogyakarta",
-};
 
 const fmt = (v: number) => v.toLocaleString("id-ID");
 const pct = (a: number, b: number) => (b > 0 ? (a / b) * 100 : 0);

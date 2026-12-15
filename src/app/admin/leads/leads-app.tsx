@@ -45,6 +45,7 @@ import {
   type Snapshot,
 } from "@/lib/leads/model";
 import { editLead } from "./actions";
+import { AnalysisView } from "./analysis";
 import { DailyChart } from "./chart";
 import { DatePicker, type PickerPreset } from "./date-picker";
 import { EXT_MIN, extSend, extStatus, versionAtLeast, type ExtSettingsRes, type ExtStatus } from "./extension";
@@ -54,12 +55,14 @@ import { SettingsTab } from "./settings-tab";
 
 type Snap = Snapshot & { receivedAt: number };
 type Ev = LeadEvent & { excluded?: boolean };
-type Tab = "daily" | "board" | "list" | "calendar" | "sync" | "settings" | "guide";
-type ListState = { q: string; ch: ChannelKey[]; acc: string; ex: boolean; page: number; day: string | null };
+type Tab = "daily" | "analysis" | "board" | "list" | "calendar" | "sync" | "settings" | "guide";
+/** pick = chat tertentu dari tab Analisa (mis. semua chat yang menanyakan satu mobil). */
+type ListState = { q: string; ch: ChannelKey[]; acc: string; ex: boolean; page: number; day: string | null; pick: { label: string; keys: string[] } | null };
 
 // side = nama di sidebar (desktop); label = nama di tab ringkas (layar kecil)
 const TABS: { key: Tab; icon: string; label: string; side: string; group: "data" | "src"; sub?: string }[] = [
   { key: "daily", icon: "overview", label: "Harian", side: "Overview", group: "data" },
+  { key: "analysis", icon: "chart", label: "Analisa", side: "Analisa Iklan", group: "data" },
   { key: "board", icon: "board", label: "Papan", side: "Papan", group: "data" },
   { key: "list", icon: "users", label: "Daftar", side: "Daftar Leads", group: "data" },
   { key: "calendar", icon: "calendar", label: "Kalender", side: "Kalender", group: "data" },
@@ -67,7 +70,7 @@ const TABS: { key: Tab; icon: string; label: string; side: string; group: "data"
   { key: "settings", icon: "sliders", label: "Pengaturan", side: "Pengaturan", group: "src", sub: "Pengaturan extension MS Leads Tracker di Chrome ini." },
   { key: "guide", icon: "help", label: "Panduan", side: "Panduan", group: "src", sub: "Cara kerja, definisi lead, auto-sync, dan pindah perangkat." },
 ];
-const DATA_TABS = new Set<Tab>(["daily", "board", "list", "calendar"]);
+const DATA_TABS = new Set<Tab>(["daily", "analysis", "board", "list", "calendar"]);
 const SEG = PRESETS.filter((p) => p.key !== "lastmonth");
 const SOURCE_ORDER = ["manychat", "meta", "olx"] as const;
 const SOURCE_NOTE: Record<string, string> = {
@@ -166,6 +169,7 @@ export function LeadsApp({
     ex: initial.ex === "1",
     page: 0,
     day: initial.day && DAY_RE.test(initial.day) ? initial.day : null,
+    pick: null,
   }));
   const [calMonth, setCalMonth] = useState<string | null>(initial.m && /^\d{4}-\d{2}$/.test(initial.m) ? initial.m : null);
   const [drawer, setDrawer] = useState<string | null>(null);
@@ -464,7 +468,12 @@ export function LeadsApp({
       day: f.day ?? null,
       ch: f.ch ? (f.ch === "all" ? [] : [f.ch as ChannelKey]) : s.ch,
       q: f.q ?? s.q,
+      pick: null,
     }));
+    setTab("list");
+  }
+  function openKeys(label: string, keys: string[]) {
+    setList((s) => ({ ...s, page: 0, day: null, ch: [], q: "", acc: "all", ex: false, pick: { label, keys } }));
     setTab("list");
   }
   const pickerPresets: PickerPreset[] = useMemo(
@@ -1090,6 +1099,7 @@ export function LeadsApp({
     const q = norm(list.q);
     return base
       .filter((e) => (list.day ? e.day === list.day : e.day >= from && e.day <= to))
+      .filter((e) => !list.pick || list.pick.keys.includes(e.lead.key))
       .filter((e) => !list.ch.length || list.ch.includes(e.lead.channel))
       .filter((e) => list.acc === "all" || (list.acc === "approx" ? e.lead.accuracy.level === "approx" : list.acc === "ad" ? e.lead.adReply : e.lead.accuracy.level === "exact"))
       .filter((e) => !q || norm([e.lead.name, e.lead.phone, e.lead.handle, e.lead.unit, e.lead.snippet, e.lead.extId].join(" ")).includes(q))
@@ -1141,6 +1151,15 @@ export function LeadsApp({
               <Icon name="calendar" size={12} />
               {fmtDay(list.day, "long")}{" "}
               <button className="btn ghost sm" style={{ height: 20, padding: "0 4px" }} onClick={() => setList((s) => ({ ...s, day: null, page: 0 }))} aria-label="Hapus filter tanggal">
+                <Icon name="x" size={12} />
+              </button>
+            </span>
+          )}
+          {list.pick && (
+            <span className="chip line">
+              <Icon name="car" size={12} />
+              {list.pick.label}{" "}
+              <button className="btn ghost sm" style={{ height: 20, padding: "0 4px" }} onClick={() => setList((s) => ({ ...s, pick: null, page: 0 }))} aria-label="Hapus filter mobil">
                 <Icon name="x" size={12} />
               </button>
             </span>
@@ -2065,6 +2084,7 @@ export function LeadsApp({
             </>
           )}
           {tab === "daily" && viewDaily(k.cur)}
+          {tab === "analysis" && <AnalysisView evs={evs} from={from} to={to} channels={channels} onOpenKeys={openKeys} toast={toast} />}
           {tab === "board" && viewBoard()}
           {tab === "list" && viewList()}
           {tab === "calendar" && viewCalendar()}
