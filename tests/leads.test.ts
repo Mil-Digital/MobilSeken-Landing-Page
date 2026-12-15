@@ -4,12 +4,16 @@ import { deviceGate, IngestBody, toSnapshot } from "@/lib/leads/ingest";
 import {
   applyEdits,
   autoPlan,
+  completeness,
   coverageGaps,
   daily,
   dailyCSV,
   dayCoverage,
   dayKey,
+  dayRange,
+  effectiveCoverage,
   events,
+  inboxReach,
   hours,
   intervalDay,
   kpis,
@@ -333,5 +337,59 @@ describe("auto-sync & jangkauan sync", () => {
     expect(g.recent).toEqual([{ channel: "wa", days: ["2026-11-28"] }]);
     // jangkauan 45 hari: semuanya masuk jangkauan
     expect(coverageGaps(snap, "2026-11-01", "2026-11-30", "2026-12-10", 45).old).toEqual([]);
+  });
+});
+
+describe("leads model: kelengkapan data per channel", () => {
+  const ch = (key: Lead["channel"], source: string) => ({ key, label: key, short: key, color: "", soft: "", source });
+  const full = (a: string, b: string) => Object.fromEntries(dayRange(a, b).map((d) => [d, "full" as const]));
+
+  it("inboxReach: titik lama dipertahankan selama kontaknya masih ada", () => {
+    const a = lead({ key: "a", channel: "wa", day: "2026-11-15", lastActive: at("2026-11-15T13:38:00+07:00") });
+    const b = lead({ key: "b", channel: "wa", day: "2026-11-20", lastActive: at("2026-11-20T09:00:00+07:00") });
+    const r1 = inboxReach([a, b]);
+    expect(r1.wa).toEqual({ at: a.lastActive, key: "a" });
+    // kontak a chat lagi → lastActive-nya maju; batas tetap di titik lama
+    const a2 = { ...a, lastActive: at("2026-12-14T10:00:00+07:00") };
+    expect(inboxReach([a2, b], r1).wa).toEqual(r1.wa);
+    // data diganti (kontak a hilang) → batas dihitung ulang
+    expect(inboxReach([b], r1).wa.key).toBe("b");
+  });
+
+  it("completeness: inbox terpotong di channel ramai → lengkap mulai hari sesudah chat tertua", () => {
+    const leads: Lead[] = [];
+    // 15 lead/hari sejak 15 Nov; chat tertua yang terbaca 15 Nov 13.38; 3 kontak lama (chat lagi belakangan)
+    for (const d of dayRange("2026-11-15", "2026-12-14")) for (let i = 0; i < 15; i++) leads.push(lead({ key: `w${d}${i}`, channel: "wa", day: d, lastActive: at(`${d}T20:00:00+07:00`) }));
+    leads.push(lead({ key: "tua", channel: "wa", day: "2026-11-15", lastActive: at("2026-11-15T13:38:00+07:00") }));
+    for (const d of ["2026-06-01", "2026-10-02", "2026-11-03"]) leads.push(lead({ key: `old${d}`, channel: "wa", day: d, lastActive: at("2026-12-01T10:00:00+07:00") }));
+    // Messenger sepi: 4 lead/minggu, chat tertua 21 Sep, klaim lengkap sejak 17 Sep → kosong 17–21 Sep wajar
+    for (const d of ["2026-09-21", "2026-09-23", "2026-09-25", "2026-09-26"]) leads.push(lead({ key: `f${d}`, channel: "fb", day: d, lastActive: at(`${d}T17:00:00+07:00`) }));
+    const snap = {
+      tz: TZ,
+      leads,
+      channels: [ch("wa", "manychat"), ch("fb", "meta")],
+      coverage: { wa: { days: full("2026-08-18", "2026-12-15"), until: 1 }, fb: { days: full("2026-09-17", "2026-12-15"), until: 2 } },
+    } as Parameters<typeof completeness>[0];
+    const c = completeness(snap, "2026-12-15");
+    expect(c.wa.cut).toBe(at("2026-11-15T13:38:00+07:00"));
+    expect(c.wa.from).toBe("2026-11-16");
+    expect(c.wa.before).toBe(15 + 1 + 3); // 15 Nov (hari batas, terbaca sebagian) + kontak lama yang chat lagi
+    expect(c.fb).toMatchObject({ cut: null, from: "2026-09-17", holes: [] });
+
+    // hari sebelum batas = sebagian, dan tidak dianggap celah yang bisa diisi sync
+    const eff = effectiveCoverage(snap, c);
+    expect(eff.wa.days["2026-11-15"]).toBe("partial");
+    expect(eff.wa.days["2026-11-16"]).toBe("full");
+    expect(eff.fb.days["2026-09-17"]).toBe("full");
+    const g = coverageGaps({ ...snap, coverage: eff, lastSync: 1 }, "2026-10-01", "2026-10-31", "2026-12-15", 90, c);
+    expect(g.recent).toEqual([]);
+    expect(g.old).toEqual([]);
+    expect(g.cut).toEqual([{ channel: "wa", days: dayRange("2026-10-01", "2026-10-31") }]);
+  });
+
+  it("completeness: celah sync sesudah batas lengkap dicatat sebagai holes", () => {
+    const days = { ...full("2026-12-01", "2026-12-14"), "2026-12-05": "partial" as const };
+    const c = completeness({ tz: TZ, leads: [], channels: [ch("ig", "meta")], coverage: { ig: { days, until: 1 } } }, "2026-12-15");
+    expect(c.ig).toMatchObject({ from: "2026-12-01", cut: null, holes: ["2026-12-05"] });
   });
 });

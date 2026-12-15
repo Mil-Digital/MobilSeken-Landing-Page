@@ -74,7 +74,11 @@ export type Snapshot = {
   lookbackDays?: number;
   /** v1.2.2+: perangkat (Chrome) yang mengirim snapshot ini = perangkat utama. */
   device?: DeviceInfo | null;
+  /** Diisi SERVER saat menyimpan: chat paling lama yang pernah terbaca per channel (lihat inboxReach). */
+  reach?: Record<string, ReachMark>;
 };
+/** Kontak dengan aktivitas terakhir paling lama yang terbaca di inbox satu channel = sampai mana inbox terbaca. */
+export type ReachMark = { at: number; key: string };
 export type DeviceInfo = { id: string; name: string };
 
 export type LeadEdit = { key: string; excluded: boolean | null; day: string | null; at: number };
@@ -347,10 +351,11 @@ function csvCell(v: unknown) {
 function toCSV(header: string[], rows: unknown[][]) {
   return "﻿" + [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
 }
-export function dailyCSV(d: Daily, label: (c: ChannelKey) => string) {
-  const header = ["Tanggal", "Hari", ...d.channels.map(label), "Total", "Perkiraan (±1 hari)"];
-  const rows: unknown[][] = d.days.map((r) => [r.day, ID_DOW_LONG[weekday(r.day)], ...d.channels.map((c) => r.counts[c]), r.total, r.approx]);
-  rows.push(["TOTAL", "", ...d.channels.map((c) => d.totals[c]), d.total, d.approx]);
+/** note(day) = catatan kelengkapan data hari itu (kolom "Catatan data"; kosong = lengkap). */
+export function dailyCSV(d: Daily, label: (c: ChannelKey) => string, note?: (day: string) => string) {
+  const header = ["Tanggal", "Hari", ...d.channels.map(label), "Total", "Perkiraan (±1 hari)", ...(note ? ["Catatan data"] : [])];
+  const rows: unknown[][] = d.days.map((r) => [r.day, ID_DOW_LONG[weekday(r.day)], ...d.channels.map((c) => r.counts[c]), r.total, r.approx, ...(note ? [note(r.day)] : [])]);
+  rows.push(["TOTAL", "", ...d.channels.map((c) => d.totals[c]), d.total, d.approx, ...(note ? [""] : [])]);
   return toCSV(header, rows);
 }
 export function leadsCSV(evs: LeadEvent[], tz: string, label: (c: ChannelKey) => string) {
@@ -408,7 +413,8 @@ export function autoPlan(
 
 /**
  * Hari yang datanya belum lengkap dalam periode [from, to] (sampai kemarin): recent = masih dalam jangkauan
- * sync (diisi otomatis), old = lebih lama dari jangkauan (perlu jangkauan mundur dinaikkan).
+ * sync (diisi otomatis), old = lebih lama dari jangkauan (perlu jangkauan mundur dinaikkan), cut = sebelum
+ * batas baca inbox (lihat completeness) — sync / ambil data lama tidak bisa melengkapinya.
  */
 export function coverageGaps(
   snap: Pick<Snapshot, "coverage" | "channels" | "lastSync">,
@@ -416,19 +422,118 @@ export function coverageGaps(
   to: string,
   today: string,
   lookbackDays: number,
+  comp?: Record<string, Completeness>,
 ) {
   const recent: { channel: ChannelKey; days: string[] }[] = [];
   const old: { channel: ChannelKey; days: string[] }[] = [];
+  const cut: { channel: ChannelKey; days: string[] }[] = [];
   const end = to < today ? to : addDays(today, -1);
-  if (!snap.lastSync || from > end) return { recent, old, reach: addDays(today, -(lookbackDays - 1)) };
   const reach = addDays(today, -(lookbackDays - 1));
+  if (!snap.lastSync || from > end) return { recent, old, cut, reach };
   for (const c of snap.channels) {
     const cov = snap.coverage[c.key]?.days ?? {};
+    const k = comp?.[c.key];
+    const limit = k && k.cut != null ? (k.from ?? addDays(today, 1)) : null;
     const miss = dayRange(from, end).filter((d) => cov[d] !== "full");
-    const o = miss.filter((d) => d < reach);
-    const r = miss.filter((d) => d >= reach);
+    const x = limit ? miss.filter((d) => d < limit) : [];
+    const rest = limit ? miss.filter((d) => d >= limit) : miss;
+    const o = rest.filter((d) => d < reach);
+    const r = rest.filter((d) => d >= reach);
     if (r.length) recent.push({ channel: c.key, days: r });
     if (o.length) old.push({ channel: c.key, days: o });
+    if (x.length) cut.push({ channel: c.key, days: x });
   }
-  return { recent, old, reach };
+  return { recent, old, cut, reach };
+}
+
+// ───────── kelengkapan data per channel ("lengkap sejak … s/d …", "sebelum … belum lengkap")
+
+/**
+ * Sampai mana inbox tiap channel terbaca: kontak dengan aktivitas terakhir (lastActive) paling lama.
+ * Inbox diurutkan dari chat terbaru, jadi kontak yang chat pertama SETELAH titik ini pasti terbaca; sebelum
+ * titik ini hanya kontak yang chat lagi sesudahnya. lastActive bergeser maju saat kontak itu chat lagi, jadi
+ * titik lama (prev) dipertahankan selama kontaknya masih ada di data — hilang bila data extension diganti.
+ */
+export function inboxReach(leads: Pick<Lead, "key" | "channel" | "lastActive">[], prev?: Record<string, ReachMark> | null) {
+  const out: Record<string, ReachMark> = {};
+  const chOf = new Map<string, string>();
+  for (const l of leads) {
+    chOf.set(l.key, l.channel);
+    if (!l.lastActive) continue;
+    const o = out[l.channel];
+    if (!o || l.lastActive < o.at) out[l.channel] = { at: l.lastActive, key: l.key };
+  }
+  for (const [c, p] of Object.entries(prev ?? {})) {
+    if (!p || typeof p.at !== "number" || chOf.get(p.key) !== c) continue;
+    if (!out[c] || p.at < out[c].at) out[c] = { at: p.at, key: p.key };
+  }
+  return out;
+}
+
+export type Completeness = {
+  channel: ChannelKey;
+  /** Hari pertama yang datanya lengkap (null = belum ada). */
+  from: string | null;
+  /** Lengkap sampai: sync terakhir channel ini. */
+  until: number | null;
+  /** Inbox terpotong: waktu chat paling lama yang terbaca. Sebelum `from` hanya kontak yang chat lagi sesudahnya. */
+  cut: number | null;
+  /** Kontak yang bertanggal sebelum `from` (0 = sebelum `from` tidak ada data sama sekali). */
+  before: number;
+  /** Hari sejak `from` sampai kemarin yang belum lengkap (celah sync). */
+  holes: string[];
+};
+
+/** Perkiraan lead yang hilang di celah sebelum batas baca agar celah itu dianggap "terpotong", bukan memang sepi. */
+const CUT_MIN_MISSING = 3;
+
+/**
+ * Kelengkapan data per channel. Extension menandai hari "lengkap" bila pemindaian sampai ujung daftar chat,
+ * padahal daftar inbox bisa terpotong (mis. ManyChat hanya memuat ±500 chat terbaru). Maka klaim extension
+ * dibatasi titik baca inbox: bila sebelum titik itu kosong padahal lead biasanya masuk cukup ramai (≥ 3 lead
+ * diperkirakan hilang), hari sebelum titik itu dianggap belum lengkap.
+ */
+export function completeness(snap: Pick<Snapshot, "coverage" | "channels" | "leads" | "reach" | "tz">, today: string): Record<string, Completeness> {
+  const reach = snap.reach ?? inboxReach(snap.leads);
+  const yest = addDays(today, -1);
+  const out: Record<string, Completeness> = {};
+  for (const ch of snap.channels) {
+    const c = ch.key;
+    const cov = snap.coverage[c];
+    const days = cov?.days ?? {};
+    const mine = snap.leads.filter((l) => l.channel === c);
+    let from: string | null = Object.keys(days).filter((d) => days[d] === "full").sort()[0] ?? null;
+    let cut: number | null = null;
+    const mark = reach[c];
+    if (from && mark) {
+      const md = dayKey(mark.at, snap.tz);
+      if (md >= from && md <= today) {
+        const p = parts(mark.at, snap.tz);
+        const gap = dayRange(from, md).length - 1 + (p.h + p.mi / 60) / 24;
+        const wkEnd = addDays(md, 6) < today ? addDays(md, 6) : today;
+        const span = dayRange(md, wkEnd).length;
+        const rate = mine.filter((l) => l.day >= md && l.day <= wkEnd).length / span;
+        if (rate * gap >= CUT_MIN_MISSING) {
+          cut = mark.at;
+          from = addDays(md, 1) <= today ? addDays(md, 1) : null;
+        }
+      }
+    }
+    const holes = from && from <= yest ? dayRange(from, yest).filter((d) => days[d] !== "full") : [];
+    const before = from ? mine.filter((l) => l.day < from!).length : mine.length;
+    out[c] = { channel: c, from, until: cov?.until ?? null, cut, before, holes };
+  }
+  return out;
+}
+
+/** Coverage per hari setelah batas baca inbox: hari sebelum `from` di channel yang terpotong = sebagian. */
+export function effectiveCoverage(snap: Pick<Snapshot, "coverage">, comp: Record<string, Completeness>): Snapshot["coverage"] {
+  const out = { ...snap.coverage };
+  for (const [c, k] of Object.entries(comp)) {
+    if (k.cut == null || !out[c]) continue;
+    const days = { ...out[c].days };
+    for (const d of Object.keys(days)) if (!k.from || d < k.from) days[d] = "partial";
+    out[c] = { ...out[c], days };
+  }
+  return out;
 }

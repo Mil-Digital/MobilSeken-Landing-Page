@@ -7,7 +7,7 @@ import "server-only";
 // Tabel dibuat otomatis bila belum ada (juga tercatat di db/schema.sql).
 
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
-import type { DeviceInfo, Lead, LeadEdit, Snapshot } from "./model";
+import { inboxReach, type DeviceInfo, type Lead, type LeadEdit, type ReachMark, type Snapshot } from "./model";
 
 type Sql = NeonQueryFunction<false, false>;
 
@@ -34,7 +34,10 @@ export async function saveSnapshot(snapshot: Snapshot, ack: { key: string; at: n
   const sql = db();
   if (!sql) throw new Error("DATABASE_URL kosong");
   await ensure(sql);
-  const { leads, ...state } = snapshot;
+  const { leads, ...rest } = snapshot;
+  // batas baca inbox dipertahankan antar kiriman (lastActive kontak lama bergeser maju saat ia chat lagi)
+  const prev = (await sql`select data->'reach' as reach from chat_state where id = 1`) as { reach: Record<string, ReachMark> | null }[];
+  const state = { ...rest, reach: inboxReach(leads, prev[0]?.reach) };
   const rows = JSON.stringify(leads.map((l) => ({ key: l.key, day: l.day, channel: l.channel, data: l })));
   await sql.transaction([
     sql`delete from chat_leads`,

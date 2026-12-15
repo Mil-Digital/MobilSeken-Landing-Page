@@ -57,6 +57,7 @@ export function AnalysisView({
   from,
   to,
   channels,
+  dataNotes,
   onOpenKeys,
   toast,
 }: {
@@ -64,6 +65,8 @@ export function AnalysisView({
   from: string;
   to: string;
   channels: ChannelInfo[];
+  /** Baris "Catatan data" untuk ringkasan (kelengkapan per channel di periode ini). */
+  dataNotes: string[];
   onOpenKeys: (label: string, keys: string[]) => void;
   toast: (m: string) => void;
 }) {
@@ -234,7 +237,7 @@ export function AnalysisView({
     L.push(`Laporan leads MS Garage · ${rangeText(from, to)}`);
     L.push(`Chat masuk: ${fmt(chats.length)} (${channels.map((c) => `${c.label} ${fmt(byCh[c.key] ?? 0)}`).join(" · ")})`);
     if (t) {
-      L.push(`Website: ${fmt(t.visitors)} pengunjung (${fmt(t.meta)} dari iklan Meta), ${fmt(t.viewers)} melihat mobil, ${fmt(t.wa)} klik WhatsApp`);
+      L.push(`Website: ${fmt(t.visitors)} pengunjung (${fmt(t.meta)} dari iklan Meta), ${fmt(t.viewers)} melihat mobil, ${fmt(t.wa)} klik WhatsApp${before ? ` (data website baru tercatat sejak ${fmtDay(web!.since!)})` : ""}`);
       if (hasWa) L.push(`Klik WhatsApp → chat WhatsApp: ${per100(ratioChats, t.wa)} chat per 100 klik${since}`);
     }
     if (cost > 0) {
@@ -249,6 +252,7 @@ export function AnalysisView({
     if (cats.some((c) => c.n || c.wa)) L.push(`Per kategori (chat / klik WA): ${cats.filter((c) => c.name !== "-").map((c) => `${c.name} ${c.n}/${c.wa}`).join(", ")}`);
     if (geo && geo.total) L.push(`Asal yang klik WhatsApp (perkiraan IP): ${geo.rows.slice(0, 4).map((r) => `${r.name} ${pctText(r.wa, geo.total)}`).join(", ")}`);
     if (match?.other.length) L.push(`Ditanyakan di luar stok: ${match.other.slice(0, 6).map((o) => `${o.label} (${o.n})`).join(", ")}`);
+    L.push(...dataNotes);
     return L.join("\n");
   }
   async function copySummary() {

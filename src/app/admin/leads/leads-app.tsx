@@ -10,6 +10,7 @@ import {
   addDays,
   applyEdits,
   autoPlan,
+  completeness,
   coverageGaps,
   coveredUntilAll,
   daily,
@@ -17,6 +18,7 @@ import {
   dayCoverage,
   dayKey,
   dayRange,
+  effectiveCoverage,
   events,
   fmt,
   fmtAgo,
@@ -28,6 +30,7 @@ import {
   ID_DOW_LONG,
   ID_MONTHS_LONG,
   kpis,
+  lateSeen,
   leadsCSV,
   LOOKBACK_OPTS,
   PRESETS,
@@ -38,6 +41,7 @@ import {
   whenText,
   type ChannelInfo,
   type ChannelKey,
+  type Completeness,
   type Daily,
   type Lead,
   type LeadEdit,
@@ -101,6 +105,8 @@ function initials(name: string) {
   return ((w[0] || "?")[0] + (w[1] ? w[1][0] : "")).toUpperCase();
 }
 const cx = (...a: (string | false | null | undefined)[]) => a.filter(Boolean).join(" ");
+/** "A", "A & B", "A, B & C" */
+const joinNames = (a: string[]) => (a.length <= 1 ? a.join("") : `${a.slice(0, -1).join(", ")} & ${a[a.length - 1]}`);
 function download(name: string, text: string) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
@@ -265,6 +271,10 @@ export function LeadsApp({
   const evs = useMemo(() => events(leads, reengageDays), [leads, reengageDays]);
   const k = useMemo(() => kpis(evs, chKeys, from, to), [evs, chKeys, from, to]);
   const cuAll = snapshot ? coveredUntilAll(snapshot) : null;
+  // kelengkapan per channel: klaim "lengkap" extension dibatasi sampai mana inbox benar-benar terbaca
+  const comp = useMemo<Record<string, Completeness>>(() => (snapshot ? completeness(snapshot, today) : {}), [snapshot, today]);
+  const covSnap = useMemo(() => (snapshot ? { ...snapshot, coverage: effectiveCoverage(snapshot, comp) } : null), [snapshot, comp]);
+  const [noteOpen, setNoteOpen] = useState<boolean | null>(null);
 
   // ───────── extension di browser ini
   const [ext, setExt] = useState<ExtStatus | null | undefined>(undefined);
@@ -509,8 +519,8 @@ export function LeadsApp({
     );
   };
   const covOf = (day: string) => {
-    if (!snapshot) return { s: "none" as const, miss: [] as ChannelKey[] };
-    return dayCoverage(snapshot, day, today);
+    if (!covSnap) return { s: "none" as const, miss: [] as ChannelKey[] };
+    return dayCoverage(covSnap, day, today);
   };
   const covChip = (day: string) => {
     const c = covOf(day);
@@ -618,7 +628,7 @@ export function LeadsApp({
   })();
   // celah data: dalam jangkauan sync (diisi otomatis) vs lebih lama dari jangkauan (perlu diambil)
   const lookback = snapshot.lookbackDays ?? 14;
-  const cg = coverageGaps({ ...snapshot, channels }, from, to, today, lookback);
+  const cg = coverageGaps({ ...covSnap!, channels }, from, to, today, lookback, comp);
   const gaps = cg.recent.map((g) => `${label(g.channel)} (${g.days.length === 1 ? fmtDay(g.days[0]) : `${g.days.length} hari`})`);
   const oldFrom = cg.old.length ? cg.old.map((g) => g.days[0]).sort()[0] : null;
   const oldTo = cg.old.length ? cg.old.map((g) => g.days[g.days.length - 1]).sort().slice(-1)[0] : null;
@@ -746,6 +756,166 @@ export function LeadsApp({
     );
   }
 
+  // ───────── catatan kelengkapan data: lengkap sejak … s/d …, sebelum itu kenapa belum lengkap
+  const pEnd = to < today ? to : addDays(today, -1);
+  const pDays = from <= pEnd ? dayRange(from, pEnd) : [];
+  const notes = channels.map((c) => {
+    const k = comp[c.key] ?? { channel: c.key, from: null, until: null, cut: null, before: 0, holes: [] };
+    const days = covSnap!.coverage[c.key]?.days ?? {};
+    const bad = pDays.filter((d) => days[d] !== "full");
+    const pe = evs.filter((e) => !e.re && e.lead.channel === c.key && e.day >= from && e.day <= to);
+    const late = pe.filter((e) => !e.lead.manualDay && lateSeen(e.lead)).length;
+    return { c, k, bad, n: pe.length, late };
+  });
+  const badCh = notes.filter((x) => x.bad.length);
+  /** Channel yang sebagian besar lead periode ini bertanggal chat terakhir (perkiraan), bukan chat pertama. */
+  const lateCh = notes.filter((x) => x.late > 0 && x.late >= x.n / 2);
+  const lateNames = joinNames(lateCh.map((x) => x.c.label));
+  const lateText = lateCh.length ? `Tanggal ${lateNames} di periode ini sebagian besar perkiraan: memakai chat terakhir, bukan chat pertama.` : "";
+  /** Hari yang tidak lengkap karena sebelum batas lengkap (bukan celah sync). */
+  const isEarly = (k: Completeness, d: string) => !k.from || d < k.from;
+  function rangeLine(k: Completeness) {
+    if (!k.from) return "belum ada hari yang lengkap";
+    return `${fmtDay(k.from, "medium")} – ${k.until ? fmtDateTime(k.until, tz) : "sekarang"}`;
+  }
+  function beforeLine(c: ChannelInfo, k: Completeness) {
+    const f = k.from ? `Sebelum ${fmtDay(k.from, "medium")}` : "Semua hari";
+    if (k.cut != null) {
+      const at = fmtDateTime(k.cut, tz);
+      const why =
+        c.source === "manychat"
+          ? `inbox ManyChat hanya terbaca sampai chat ${at}`
+          : c.source === "olx"
+            ? `chat paling lama yang masih ada di inbox OLX ${at}`
+            : `chat paling lama yang terbaca ${at}`;
+      return k.before > 0
+        ? `${f}: belum lengkap — ${why}. Yang tercatat sebelum tanggal itu (${fmt(k.before)} lead) hanya kontak yang masih chat sesudahnya.`
+        : `${f}: tidak ada data — ${why}; chat sebelum itu tidak bisa diambil.`;
+    }
+    if (!k.from) return "Belum di-sync.";
+    const far = k.from <= addDays(today, -89);
+    return `${f}: belum diambil${far ? " (lebih dari 90 hari lalu, di luar jangkauan sync)" : ""}.`;
+  }
+  function holeLine(k: Completeness) {
+    const h = k.holes;
+    if (!h.length) return null;
+    const what = h.length === 1 ? fmtDay(h[0], "medium") : `${h.length} hari (${fmtDay(h[0])} – ${fmtDay(h[h.length - 1])})`;
+    return `Celah: ${what} belum lengkap — sync berikutnya mengisinya bila masih dalam jangkauan ${lookback} hari.`;
+  }
+  /** Catatan ringkas untuk laporan (Salin ringkasan / CSV): hanya channel yang belum lengkap di periode ini. */
+  const badParts = badCh.map(({ c, k, bad }) =>
+    bad.some((d) => isEarly(k, d))
+      ? `${c.label} baru lengkap mulai ${k.from ? fmtDay(k.from, "medium") : "-"}${k.cut != null ? ` (sebelum itu ${k.before > 0 ? "hanya kontak yang masih chat sesudahnya" : "tidak ada data di inbox"})` : " (sebelum itu belum diambil)"}`
+      : `${c.label}: ${bad.length} hari belum lengkap (celah sync)`,
+  );
+  const noteLines = [
+    badParts.length ? `Catatan data: ${badParts.join("; ")} — angka chat di hari itu lebih kecil dari aslinya.` : "Catatan data: semua channel lengkap untuk periode ini.",
+    ...(lateCh.length ? [`Catatan tanggal: lead ${lateNames} di periode ini sebagian besar memakai tanggal chat terakhir (perkiraan), bukan chat pertama.`] : []),
+  ];
+  const dayNote = (day: string) => {
+    if (day > today) return "";
+    const miss = notes.filter((x) => (covSnap!.coverage[x.c.key]?.days[day] ?? "none") !== "full").map((x) => x.c.label);
+    if (day === today) return miss.length ? `Belum lengkap: ${miss.join(", ")}` : cuAll ? `Lengkap s/d sync ${fmtTime(cuAll, tz)}` : "";
+    return miss.length ? `Belum lengkap: ${miss.join(", ")}` : "Lengkap";
+  };
+  function noteRows(period: boolean) {
+    return (
+      <ul className="dn-rows">
+        {notes.map(({ c, k, bad, n, late }) => {
+          const hole = holeLine(k);
+          return (
+            <li key={c.key} className={cx(period && bad.length > 0 && "bad")}>
+              <div className="dn-ch">
+                <span>
+                  <i className="dot" style={{ background: c.color }} />
+                  {c.label}
+                </span>
+                {period && (
+                  <span className={cx("chip", bad.length ? "warn" : late > 0 && late >= n / 2 ? "info" : "ok")}>
+                    <Icon name={bad.length ? "alert" : "check"} size={12} />
+                    {bad.length
+                      ? bad.length === pDays.length
+                        ? "Belum lengkap"
+                        : `${bad.length} dari ${pDays.length} hari belum lengkap`
+                      : late > 0 && late >= n / 2
+                        ? "Lengkap · tanggal perkiraan"
+                        : "Lengkap"}
+                  </span>
+                )}
+              </div>
+              <div className="dn-t">
+                <p>
+                  <b>Lengkap:</b> {rangeLine(k)}
+                </p>
+                <p className={cx(k.cut != null && "w")}>{beforeLine(c, k)}</p>
+                {hole && <p className="w">{hole}</p>}
+                {period && late > 0 && (
+                  <p className="i">
+                    {fmt(late)} dari {fmt(n)} lead di periode ini memakai tanggal <b>chat terakhir</b>, bukan chat pertama, karena baru terbaca belakangan (ambil data lama). Chat pertamanya
+                    bisa lebih awal.
+                  </p>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+  function dataNote() {
+    if (!channels.length) return null;
+    const open = noteOpen ?? badCh.length > 0;
+    return (
+      <section className={cx("dn", badCh.length > 0 && "warn")} aria-label="Kelengkapan data">
+        <div className="dn-h">
+          <span className="dn-ic">
+            <Icon name={badCh.length ? "alert" : "check"} size={14} />
+          </span>
+          <p>
+            {badCh.length ? (
+              <>
+                <b>Belum lengkap:</b>{" "}
+                {badCh
+                  .map(({ c, k, bad }) =>
+                    !k.from ? `${c.label} (belum ada hari lengkap)` : bad.some((d) => isEarly(k, d)) ? `${c.label} sebelum ${fmtDay(k.from)}` : `${c.label} ${bad.length} hari (celah sync)`,
+                  )
+                  .join(" · ")}
+                . Angka channel itu di hari tersebut lebih kecil dari aslinya.
+              </>
+            ) : (
+              <>
+                <b>Data periode ini lengkap</b> untuk semua channel{cuAll ? `, s/d sync ${fmtDateTime(cuAll, tz)}` : ""}.
+              </>
+            )}
+          </p>
+          <button type="button" className="btn ghost sm" onClick={() => setNoteOpen(!open)} aria-expanded={open}>
+            {open ? "Tutup" : "Rincian"}
+            <Icon name="chevD" size={13} className={open ? "flip" : undefined} />
+          </button>
+        </div>
+        {lateText && (
+          <p className="dn-late">
+            <Icon name="info" size={13} />
+            {lateText}
+          </p>
+        )}
+        {open ? (
+          noteRows(true)
+        ) : (
+          <p className="dn-sum">
+            Lengkap mulai:{" "}
+            {notes.map((x, i) => (
+              <span key={x.c.key}>
+                {i > 0 && " · "}
+                {x.c.label} <b>{x.k.from ? fmtDay(x.k.from) : "–"}</b>
+              </span>
+            ))}
+          </p>
+        )}
+      </section>
+    );
+  }
+
   // ───────── KPI
   function spark(values: number[], color: string) {
     const w = 84;
@@ -762,7 +932,7 @@ export function LeadsApp({
       </svg>
     );
   }
-  function kpiCard(o: { icon: string; label: string; value: number; prev: number; spark: number[]; color: string; ch: string }) {
+  function kpiCard(o: { icon: string; label: string; value: number; prev: number; spark: number[]; color: string; ch: string; warn?: string | null }) {
     let delta: React.ReactNode;
     if (o.prev === 0 && o.value === 0) delta = <span>Belum ada lead</span>;
     else if (o.prev === 0)
@@ -797,7 +967,15 @@ export function LeadsApp({
           <b>{fmt(o.value)}</b>
           {spark(o.spark, o.color)}
         </div>
-        <div className="kpi-l">{o.label}</div>
+        <div className="kpi-l">
+          <span>{o.label}</span>
+          {o.warn && (
+            <span className="kpi-warn" title={o.warn}>
+              <Icon name="alert" size={11} />
+              belum lengkap
+            </span>
+          )}
+        </div>
         <div className="kpi-d">{delta}</div>
       </div>
     );
@@ -1555,6 +1733,17 @@ export function LeadsApp({
         <div className="card" style={{ marginTop: 14 }}>
           <div className="card-h">
             <div>
+              <h3>Kelengkapan per channel</h3>
+              <p>Sejak kapan data tiap channel lengkap, dan kenapa hari sebelumnya belum</p>
+            </div>
+          </div>
+          <div className="card-b">
+            <div className="dn plain">{noteRows(false)}</div>
+          </div>
+        </div>
+        <div className="card" style={{ marginTop: 14 }}>
+          <div className="card-h">
+            <div>
               <h3>Kelengkapan data 14 hari</h3>
               <p>Hijau = semua chat di hari itu sudah dipindai · kuning = sebagian · abu = belum</p>
             </div>
@@ -1646,8 +1835,8 @@ export function LeadsApp({
             {c.label}
           </span>
           {days.map((d) => {
-            const s = snap.coverage[c.key]?.days[d] ?? "none";
-            const u = snap.coverage[c.key]?.until;
+            const s = covSnap!.coverage[c.key]?.days[d] ?? "none";
+            const u = covSnap!.coverage[c.key]?.until;
             const lbl = s === "full" && d === today && u ? `lengkap s/d ${fmtTime(u, tz)}` : { full: "lengkap", partial: "sebagian", none: "belum" }[s];
             return (
               <span key={d} className={cx("c", s)} title={`${c.label} · ${fmtDay(d, "long")} · ${lbl}`}>
@@ -2024,11 +2213,31 @@ export function LeadsApp({
           </div>
           {dataView && (
             <>
+              {dataNote()}
               <div className="kpis">
-                {kpiCard({ icon: "users", label: "Total leads", value: k.total.value, prev: k.total.prev, spark: k.total.spark, color: "#141414", ch: "all" })}
-                {channels.map((c) =>
-                  kpiCard({ icon: c.key, label: c.label, value: k.byChannel[c.key].value, prev: k.byChannel[c.key].prev, spark: k.byChannel[c.key].spark, color: c.color, ch: c.key }),
-                )}
+                {kpiCard({
+                  icon: "users",
+                  label: "Total leads",
+                  value: k.total.value,
+                  prev: k.total.prev,
+                  spark: k.total.spark,
+                  color: "#141414",
+                  ch: "all",
+                  warn: badCh.length ? `Belum lengkap di periode ini: ${badCh.map((x) => x.c.label).join(", ")}` : null,
+                })}
+                {channels.map((c) => {
+                  const nb = notes.find((x) => x.c.key === c.key)?.bad.length ?? 0;
+                  return kpiCard({
+                    icon: c.key,
+                    label: c.label,
+                    value: k.byChannel[c.key].value,
+                    prev: k.byChannel[c.key].prev,
+                    spark: k.byChannel[c.key].spark,
+                    color: c.color,
+                    ch: c.key,
+                    warn: nb ? `${nb} dari ${pDays.length} hari di periode ini belum lengkap — lihat Kelengkapan data` : null,
+                  });
+                })}
               </div>
               <div className="bar">
                 <h2 className="bar-t">
@@ -2046,7 +2255,7 @@ export function LeadsApp({
                     <Icon name="search" size={16} />
                   </button>
                   <div className="split" style={{ position: "relative" }}>
-                    <button className="btn dark" onClick={() => download(`leads-harian_${from}_${to}.csv`, dailyCSV(k.cur, label))}>
+                    <button className="btn dark" onClick={() => download(`leads-harian_${from}_${to}.csv`, dailyCSV(k.cur, label, dayNote))}>
                       <Icon name="download" size={15} />
                       Ekspor
                     </button>
@@ -2055,7 +2264,7 @@ export function LeadsApp({
                     </button>
                     {menu && (
                       <div className="tip" style={{ position: "absolute", right: 0, left: "auto", top: "calc(100% + 6px)", transform: "none", pointerEvents: "auto", padding: 6, minWidth: 220, zIndex: 60 }}>
-                        <button className="btn ghost sm" style={{ width: "100%", justifyContent: "flex-start", height: 32 }} onClick={() => download(`leads-harian_${from}_${to}.csv`, dailyCSV(k.cur, label))}>
+                        <button className="btn ghost sm" style={{ width: "100%", justifyContent: "flex-start", height: 32 }} onClick={() => download(`leads-harian_${from}_${to}.csv`, dailyCSV(k.cur, label, dayNote))}>
                           <Icon name="chart" size={14} />
                           Rekap harian (CSV)
                         </button>
@@ -2084,7 +2293,7 @@ export function LeadsApp({
             </>
           )}
           {tab === "daily" && viewDaily(k.cur)}
-          {tab === "analysis" && <AnalysisView evs={evs} from={from} to={to} channels={channels} onOpenKeys={openKeys} toast={toast} />}
+          {tab === "analysis" && <AnalysisView evs={evs} from={from} to={to} channels={channels} dataNotes={noteLines} onOpenKeys={openKeys} toast={toast} />}
           {tab === "board" && viewBoard()}
           {tab === "list" && viewList()}
           {tab === "calendar" && viewCalendar()}
