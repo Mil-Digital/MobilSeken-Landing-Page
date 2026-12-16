@@ -17,9 +17,10 @@ type ExtItems = { ok: boolean; error?: string; items?: { ad?: { id?: string; sta
 /**
  * Tombol "Sync dengan OLX": extension MS Leads Tracker (Chrome ini) membaca semua iklan akun OLX showroom,
  * website menyamakan katalog (harga, deskripsi, data mobil, status, foto sampul), lalu iklan mobil baru
- * ditambahkan satu per satu. Tidak otomatis: hanya jalan saat tombol ditekan.
+ * ditambahkan satu per satu. Versi otomatisnya (tiap jam) dijalankan extension lewat /api/olx/sync;
+ * statusnya ditampilkan lewat children.
  */
-export function OlxSync({ sellers, knownIds }: { sellers: string[]; knownIds: string[] }) {
+export function OlxSync({ sellers, knownIds, children }: { sellers: string[]; knownIds: string[]; children?: React.ReactNode }) {
   const router = useRouter();
   const [step, setStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -106,6 +107,8 @@ export function OlxSync({ sellers, knownIds }: { sellers: string[]; knownIds: st
           </button>
         </div>
       </div>
+
+      {children}
 
       {step && (
         <p className="mt-4 flex items-center gap-2 text-micro text-platinum" aria-live="polite">

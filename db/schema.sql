@@ -79,3 +79,7 @@ create index if not exists chat_leads_day_idx on chat_leads (day);
 create table if not exists chat_state (id int primary key, data jsonb not null, pushed_at timestamptz not null default now());
 -- chat_edits: koreksi dari website (keluarkan / ubah tanggal) yang belum diterapkan extension.
 create table if not exists chat_edits (key text primary key, excluded boolean, day text, at bigint not null);
+
+-- Riwayat sync katalog OLX otomatis (extension MS Leads Tracker → /api/olx/sync), ±300 catatan terakhir.
+-- Juga dibuat otomatis oleh src/lib/olx/sync-log.ts bila belum ada.
+create table if not exists olx_sync_log (id bigserial primary key, at timestamptz not null default now(), data jsonb not null);
