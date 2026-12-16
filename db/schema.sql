@@ -31,6 +31,10 @@ create table if not exists cars (
 -- Kelompok navigasi stok (SUV / MPV / Sedan). Disarankan saat impor, bisa diubah di admin.
 alter table cars add column if not exists category text check (category in ('SUV', 'MPV', 'Sedan'));
 
+-- Kode mobil di sheet Vehicle Inventory (mis. MSB-073), diisi di /admin/katalog (Des 2026). Dipakai untuk teks WhatsApp /
+-- label kode unit dan dibaca Apps Script Advertising Log lewat /api/katalog/kode. Juga dibuat otomatis oleh store/local.ts.
+alter table cars add column if not exists inventory_code text;
+
 -- Peristiwa pengunjung untuk dashboard: klik kartu, klik WhatsApp/telepon (leads), dll.
 create table if not exists events (
   id            bigserial primary key,

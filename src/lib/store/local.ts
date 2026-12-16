@@ -52,6 +52,7 @@ type Row = {
   olx_status: string | null;
   olx_title: string | null;
   synced_at: string | Date | null;
+  inventory_code?: string | null;
 };
 
 const fromRow = (r: Row): StoredCar => ({
@@ -74,6 +75,7 @@ const fromRow = (r: Row): StoredCar => ({
   specs: r.specs ?? [],
   images: r.images ?? [],
   createdAt: r.created_at,
+  inventoryCode: r.inventory_code ?? null,
   source: "olx",
   olx: {
     listingId: r.olx_listing_id ?? "",
@@ -170,6 +172,32 @@ export async function updateStoredCar(id: string, patch: Partial<Pick<StoredCar,
       updated_at = now()
     where id = ${id}
     returning id`;
+  return rows.length > 0;
+}
+
+let inventoryColumn: Promise<unknown> | null = null;
+/** Kolom inventory_code ditambahkan Des 2026; dibuat otomatis bila belum ada (lihat db/schema.sql). */
+function ensureInventoryColumn(sql: NonNullable<ReturnType<typeof db>>) {
+  inventoryColumn ??= sql`alter table cars add column if not exists inventory_code text`.catch((e) => {
+    inventoryColumn = null;
+    throw e;
+  });
+  return inventoryColumn;
+}
+
+/** Simpan / hapus kode Vehicle Inventory satu mobil (null = hapus). Tidak disentuh impor & sync OLX. */
+export async function setStoredInventoryCode(id: string, code: string | null): Promise<boolean> {
+  const sql = db();
+  if (!sql) {
+    const cars = readFileCars();
+    const i = cars.findIndex((c) => c.id === id);
+    if (i < 0) return false;
+    cars[i] = { ...cars[i], inventoryCode: code };
+    writeFileCars(cars);
+    return true;
+  }
+  await ensureInventoryColumn(sql);
+  const rows = await sql`update cars set inventory_code = ${code}, updated_at = now() where id = ${id} returning id`;
   return rows.length > 0;
 }
 

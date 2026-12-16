@@ -40,6 +40,8 @@ export type Car = {
   specs: { label: string; value: string }[];
   images: CarImage[];
   createdAt: string;
+  /** Kode di sheet Vehicle Inventory (mis. MSB-073), diisi di /admin/katalog. Kosong = belum dicocokkan. */
+  inventoryCode?: string | null;
 };
 
 const img = (id: keyof typeof photos) => photos[id] as CarImage[];

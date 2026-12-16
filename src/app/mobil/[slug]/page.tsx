@@ -10,6 +10,7 @@ import { PressLink } from "@/components/press";
 import { SiteFooter } from "@/components/showroom";
 import { allCarIds, carPath, carTitle, getCar, similarCars, type Car } from "@/lib/cars";
 import { km, priceFull, priceShort } from "@/lib/format";
+import { displayCode } from "@/lib/inventory-code";
 import type { CardCar } from "@/lib/filters";
 import { telLink, waLink } from "@/lib/site";
 
@@ -86,7 +87,7 @@ export default async function CarPage({ params }: PageProps<"/mobil/[slug]">) {
     { label: "Tipe bodi", value: car.bodyType },
     { label: "Kilometer", value: km(car.mileageKm) },
     ...car.specs,
-    { label: "Kode unit", value: car.id },
+    { label: "Kode unit", value: displayCode(car) },
   ];
 
   return (
@@ -144,7 +145,7 @@ export default async function CarPage({ params }: PageProps<"/mobil/[slug]">) {
               <IconPhone />
             </PressLink>
           </div>
-          <p className="tnum mt-3 hidden text-micro text-steel lg:block">Kode unit {car.id} · sebutkan saat menghubungi kami</p>
+          <p className="tnum mt-3 hidden text-micro text-steel lg:block">Kode unit {displayCode(car)} · sebutkan saat menghubungi kami</p>
         </aside>
 
         <div className="min-w-0 px-5 md:px-10 lg:col-start-1 lg:row-start-2 lg:px-0">
@@ -213,7 +214,7 @@ function SoldView({ car, similar }: { car: Car; similar: CardCar[] }) {
             Unit ini sudah menemukan pemilik barunya. Masih ada pilihan serupa di bawah, atau ceritakan mobil yang kamu cari ke tim kami.
           </p>
           <PressLink variant="wa"
-            href={waLink(`Halo MS Garage, saya lihat ${name} (${car.id}) sudah terjual. Apakah ada unit serupa?`)}
+            href={waLink(`Halo MS Garage, saya lihat ${name} (${displayCode(car)}) sudah terjual. Apakah ada unit serupa?`)}
             className="mt-7 w-full md:w-auto"
           >
             <IconWhatsApp width={20} height={20} />
@@ -246,7 +247,7 @@ function carWaText(car: Car) {
     "",
     `*${car.brand} ${car.model} (${car.year})*`,
     car.variant.trim() || null,
-    `Kode unit: ${car.id} · ${priceShort(car.price)}`,
+    `Kode unit: ${displayCode(car)} · ${priceShort(car.price)}`,
     "",
     "Apakah unitnya masih tersedia?",
   ]

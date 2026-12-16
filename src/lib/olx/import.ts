@@ -123,6 +123,7 @@ export async function importListing(listing: OlxListing, status: CarStatus, cate
     specs,
     images,
     createdAt: existing?.createdAt ?? new Date().toISOString().slice(0, 10),
+    inventoryCode: existing?.inventoryCode ?? null,
     source: "olx",
     olx: {
       listingId: listing.listingId,

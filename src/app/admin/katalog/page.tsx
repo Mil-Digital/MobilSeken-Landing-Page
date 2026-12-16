@@ -11,6 +11,7 @@ import { CategorySelect } from "../category-select";
 import { RefreshButton } from "../refresh-button";
 import { StatusSelect } from "../status-select";
 import { AutoSyncStatus } from "./auto-sync";
+import { InventoryCodeInput } from "./inventory-code";
 import { OlxSync } from "./olx-sync";
 
 // "Sync dengan OLX" (server action di halaman ini) bisa memproses puluhan foto sampul pada sync pertama.
@@ -47,6 +48,9 @@ async function CarList() {
       </div>
     );
   }
+  const withCode = cars.filter((c) => c.inventoryCode).length;
+  const sameCode = (c: (typeof cars)[number]) =>
+    c.inventoryCode ? cars.filter((o) => o.id !== c.id && o.inventoryCode === c.inventoryCode).map((o) => o.id) : [];
   return (
     <>
     <OlxSync sellers={olxSellerIds()} knownIds={cars.map((c) => c.olx.listingId).filter(Boolean)}>
@@ -55,7 +59,8 @@ async function CarList() {
     <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-[14px] bg-panel p-3">
       <p className="text-micro text-steel">
         Landing page menampilkan {cars.filter((c) => c.status !== "sold").length} mobil di daftar ini (kecuali yang berstatus
-        Terjual). Perubahan muncul otomatis dalam ±1 menit.
+        Terjual). Perubahan muncul otomatis dalam ±1 menit. Kode Vehicle Inventory terisi di {withCode} dari {cars.length}{" "}
+        mobil; kode ini dipakai di pesan WhatsApp dan untuk mencocokkan iklan Meta di Advertising Log.
       </p>
       <RefreshButton />
     </div>
@@ -79,6 +84,7 @@ async function CarList() {
               )}
               Sinkron {new Date(c.olx.syncedAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" })}
             </p>
+            <InventoryCodeInput id={c.id} value={c.inventoryCode ?? null} sharedWith={sameCode(c)} />
           </div>
           <div className="flex shrink-0 flex-col items-end gap-1 text-micro">
             <span className="flex gap-1.5">
