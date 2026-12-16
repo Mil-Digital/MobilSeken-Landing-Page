@@ -11,7 +11,7 @@ import { SiteFooter } from "@/components/showroom";
 import { allCarIds, carPath, carTitle, getCar, similarCars, type Car } from "@/lib/cars";
 import { km, priceFull, priceShort } from "@/lib/format";
 import type { CardCar } from "@/lib/filters";
-import { SITE, telLink, waLink } from "@/lib/site";
+import { telLink, waLink } from "@/lib/site";
 
 // URL kanonis diprerender lewat generateStaticParams (navigasi dari kartu tetap instan).
 // URL dengan slug lama/tanpa slug butuh params saat request untuk redirect 308, jadi boleh blocking.
@@ -237,8 +237,8 @@ function SoldView({ car, similar }: { car: Car; similar: CardCar[] }) {
 }
 
 /**
- * Isi chat WhatsApp dari halaman mobil: rapi per baris, dengan link pendek (/mobil/MS-0033 diarahkan ke
- * halaman lengkap). Tanda *...* = tebal di WhatsApp.
+ * Isi chat WhatsApp dari halaman mobil: rapi per baris, tanpa link (penanda "Source : ads" ditambahkan waLink).
+ * Tanda *...* = tebal di WhatsApp.
  */
 function carWaText(car: Car) {
   return [
@@ -249,7 +249,6 @@ function carWaText(car: Car) {
     `Kode unit: ${car.id} · ${priceShort(car.price)}`,
     "",
     "Apakah unitnya masih tersedia?",
-    `${SITE.siteUrl}/mobil/${car.id}`,
   ]
     .filter((line) => line !== null)
     .join("\n");

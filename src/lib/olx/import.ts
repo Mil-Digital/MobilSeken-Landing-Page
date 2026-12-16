@@ -6,10 +6,11 @@ import { allKnownIds, carPath, type CarImage, type CarStatus } from "@/lib/cars"
 import { putMedia, readStoredCars, saveCar, type StoredCar } from "@/lib/store/local";
 import { suggestCategory, type Category } from "@/lib/category";
 import type { OlxListing } from "./parse";
+import { specsFor } from "./sync-plan";
 
 const IMG_TIMEOUT = 15_000;
 
-async function fetchImage(url: string): Promise<Buffer> {
+export async function fetchImage(url: string): Promise<Buffer> {
   let lastErr: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -25,7 +26,7 @@ async function fetchImage(url: string): Promise<Buffer> {
 }
 
 /** Jalankan tugas dengan batas paralel kecil (sopan terhadap server foto). */
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let next = 0;
   await Promise.all(
@@ -39,29 +40,42 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number
   return out;
 }
 
-/** Unduh, buang duplikat (hash isi), proses dengan sharp, simpan. Watermark tidak disentuh. */
+/** Hash isi foto (16 huruf hex), juga dipakai sebagai nama file: "MS-0007/<hash>-1080.webp". */
+export const photoHash = (buf: Buffer) => createHash("sha1").update(buf).digest("hex").slice(0, 16);
+
+/** Hash foto yang sudah tersimpan, dibaca dari nama filenya (null bila bukan hasil impor). */
+export const storedPhotoHash = (src: string) => src.match(/([0-9a-f]{16})-1080\.webp$/)?.[1] ?? null;
+
+/** Proses satu foto (1080px + 480px + blur) lalu simpan. Watermark tidak disentuh. */
+export async function processPhoto(carId: string, buf: Buffer, olxId?: string): Promise<CarImage> {
+  const hash = photoHash(buf);
+  const base = sharp(buf).rotate(); // perbaiki orientasi EXIF
+  // Ukuran 1080px (utama) + 480px (thumbnail), langsung dari Blob tanpa optimasi gambar Vercel.
+  const large = await base.clone().resize({ width: 1080, withoutEnlargement: true }).webp({ quality: 88 }).toBuffer({ resolveWithObject: true });
+  const src = await putMedia(`${carId}/${hash}-1080.webp`, large.data);
+  // Versi kecil untuk thumbnail & kartu (dipakai src/lib/image-loader.ts).
+  const small = await base.clone().resize({ width: 480, withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
+  await putMedia(`${carId}/${hash}-480.webp`, small);
+  const blur = await base.clone().resize(20).webp({ quality: 40 }).toBuffer();
+  return {
+    src,
+    width: large.info.width,
+    height: large.info.height,
+    blurDataURL: `data:image/webp;base64,${blur.toString("base64")}`,
+    ...(olxId ? { olx: olxId } : {}),
+  };
+}
+
+/** Unduh semua foto iklan, buang duplikat (hash isi), proses, simpan. */
 async function processImages(carId: string, listing: OlxListing): Promise<CarImage[]> {
   const raw = await mapLimit(listing.images, 3, (img) => fetchImage(img.url));
   const seen = new Set<string>();
   const images: CarImage[] = [];
-  for (const buf of raw) {
-    const hash = createHash("sha1").update(buf).digest("hex").slice(0, 16);
+  for (const [i, buf] of raw.entries()) {
+    const hash = photoHash(buf);
     if (seen.has(hash)) continue;
     seen.add(hash);
-    const base = sharp(buf).rotate(); // perbaiki orientasi EXIF
-    // Ukuran 1080px (utama) + 480px (thumbnail), langsung dari Blob tanpa optimasi gambar Vercel.
-    const large = await base.clone().resize({ width: 1080, withoutEnlargement: true }).webp({ quality: 88 }).toBuffer({ resolveWithObject: true });
-    const src = await putMedia(`${carId}/${hash}-1080.webp`, large.data);
-    // Versi kecil untuk thumbnail & kartu (dipakai src/lib/image-loader.ts).
-    const small = await base.clone().resize({ width: 480, withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
-    await putMedia(`${carId}/${hash}-480.webp`, small);
-    const blur = await base.clone().resize(20).webp({ quality: 40 }).toBuffer();
-    images.push({
-      src,
-      width: large.info.width,
-      height: large.info.height,
-      blurDataURL: `data:image/webp;base64,${blur.toString("base64")}`,
-    });
+    images.push(await processPhoto(carId, buf, listing.images[i].id));
   }
   return images;
 }
@@ -86,11 +100,7 @@ export async function importListing(listing: OlxListing, status: CarStatus, cate
   const images = await processImages(id, listing);
   if (images.length === 0) throw new Error("Tidak ada foto yang berhasil diproses.");
 
-  const specs = [
-    listing.engine && { label: "Kapasitas mesin", value: listing.engine },
-    listing.mileageLabel && { label: "Jarak tempuh (OLX)", value: listing.mileageLabel },
-    { label: "Kode iklan OLX", value: listing.listingId },
-  ].filter(Boolean) as { label: string; value: string }[];
+  const specs = specsFor(listing);
 
   const car: StoredCar = {
     id,

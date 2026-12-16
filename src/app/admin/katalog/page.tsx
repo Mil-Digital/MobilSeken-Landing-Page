@@ -3,22 +3,29 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { carPath } from "@/lib/cars";
 import { priceShort } from "@/lib/format";
+import { olxSellerIds } from "@/lib/olx/sellers";
+import { olxStatusLabel } from "@/lib/olx/sync-plan";
 import { readStoredCars } from "@/lib/store/local";
 import { CategorySelect } from "../category-select";
 import { RefreshButton } from "../refresh-button";
 import { StatusSelect } from "../status-select";
+import { OlxSync } from "./olx-sync";
+
+// "Sync dengan OLX" (server action di halaman ini) bisa memproses puluhan foto sampul pada sync pertama.
+export const maxDuration = 300;
 
 export default function AdminCatalog() {
   return (
     <div>
       <h1 className="wide-section text-title text-platinum">Katalog mobil</h1>
       <p className="mt-2 max-w-[60ch] text-body text-steel">
-        Untuk menambah atau memperbarui mobil: buka iklan OLX MS Garage di browser, lalu ketuk tombol{" "}
-        <strong className="text-platinum">Kirim ke MS Garage</strong>. Belum pasang tombolnya?{" "}
+        Tekan <strong className="text-platinum">Sync dengan OLX</strong> untuk menyamakan semua mobil dengan iklan OLX MS
+        Garage sekaligus. Satu iklan saja juga bisa lewat tombol{" "}
+        <strong className="text-platinum">Kirim ke MS Garage</strong> di halaman iklan OLX (
         <Link href="/admin/tombol" className="text-[var(--accent-text)] underline underline-offset-4">
-          Lihat caranya
+          cara pasang
         </Link>
-        .
+        ).
       </p>
       <Suspense fallback={<p className="mt-8 text-body text-steel">Memuat…</p>}>
         <CarList />
@@ -39,6 +46,7 @@ async function CarList() {
   }
   return (
     <>
+    <OlxSync sellers={olxSellerIds()} knownIds={cars.map((c) => c.olx.listingId).filter(Boolean)} />
     <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-[14px] bg-panel p-3">
       <p className="text-micro text-steel">
         Landing page menampilkan {cars.filter((c) => c.status !== "sold").length} mobil di daftar ini (kecuali yang berstatus
@@ -59,13 +67,18 @@ async function CarList() {
               {c.id} · {priceShort(c.price)} · {c.images.length} foto
             </p>
             <p className="mt-0.5 truncate text-micro text-steel">
+              {c.olx.status && c.olx.status !== "active" && (
+                <span className="mr-1.5 rounded-full bg-sold/10 px-2 py-0.5 text-[11px] font-medium text-sold">
+                  OLX: {olxStatusLabel(c.olx.status)}
+                </span>
+              )}
               Sinkron {new Date(c.olx.syncedAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" })}
             </p>
           </div>
           <div className="flex shrink-0 flex-col items-end gap-1 text-micro">
             <span className="flex gap-1.5">
               <CategorySelect id={c.id} value={c.category} />
-              <StatusSelect id={c.id} value={c.status} />
+              <StatusSelect key={c.status} id={c.id} value={c.status} />
             </span>
             <Link href={carPath(c)} className="text-[var(--accent-text)] underline underline-offset-4">
               Lihat di web

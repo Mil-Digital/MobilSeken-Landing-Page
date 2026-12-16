@@ -31,9 +31,13 @@ export const SITE = {
   }`.replace(/^https:\/\/$/, "http://localhost:3000"),
 } as const;
 
+/** Penanda di setiap pesan WhatsApp dari website: chat yang masuk berasal dari iklan / landing page. */
+export const WA_SOURCE = "Source : ads";
+
+/** Link WhatsApp untuk SEMUA tombol WA di website; pesan selalu diakhiri penanda sumber (tanpa link). */
 export function waLink(text?: string) {
-  const base = `https://wa.me/${SITE.waNumber}`;
-  return text ? `${base}?text=${encodeURIComponent(text)}` : base;
+  const body = [text?.trim(), WA_SOURCE].filter(Boolean).join("\n\n");
+  return `https://wa.me/${SITE.waNumber}?text=${encodeURIComponent(body)}`;
 }
 
 /** "6282121356565" / "+6282121356565" → "0821-2135-6565" */

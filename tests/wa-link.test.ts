@@ -43,3 +43,15 @@ describe("parameter iklan ter-encode dua kali", () => {
     expect(cleanUtm(null)).toBeNull();
   });
 });
+
+import { waLink, WA_SOURCE } from "../src/lib/site";
+
+describe("pesan WhatsApp dari website", () => {
+  const text = (href: string) => decodeURIComponent(new URL(href).searchParams.get("text") ?? "");
+  it("selalu diakhiri penanda sumber iklan, tanpa link", () => {
+    expect(WA_SOURCE).toBe("Source : ads");
+    expect(text(waLink("Halo MS Garage, saya ingin tanya stok mobil."))).toBe("Halo MS Garage, saya ingin tanya stok mobil.\n\nSource : ads");
+    expect(text(waLink())).toBe("Source : ads");
+    expect(text(waLink("Kode unit: MS-0042"))).not.toMatch(/https?:/);
+  });
+});

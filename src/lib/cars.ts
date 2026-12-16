@@ -15,6 +15,8 @@ export type CarImage = {
   width: number;
   height: number;
   blurDataURL: string;
+  /** ID foto di OLX (external_id) asal foto ini; dipakai "Sync dengan OLX" untuk mengenali ganti foto sampul. */
+  olx?: string;
 };
 
 export type Car = {

@@ -2383,3 +2383,20 @@ html[data-intro="reveal"] .studio {
 .hero-seg.is-done > span {
   background: rgb(var(--platinum-rgb) / 0.42);
 }
+
+/* Admin · laporan "Sync dengan OLX": baris muncul berurutan */
+.olx-report .olx-row {
+  animation: olx-row-in 0.42s cubic-bezier(0.2, 0.75, 0.2, 1) both;
+}
+.olx-report li:nth-child(2) { animation-delay: 40ms; }
+.olx-report li:nth-child(3) { animation-delay: 80ms; }
+.olx-report li:nth-child(4) { animation-delay: 120ms; }
+.olx-report li:nth-child(5) { animation-delay: 160ms; }
+.olx-report li:nth-child(n + 6) { animation-delay: 200ms; }
+@keyframes olx-row-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .olx-report .olx-row { animation: none; }
+}

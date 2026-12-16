@@ -7,14 +7,12 @@ import { isCategory, type Category } from "@/lib/category";
 import type { CarStatus } from "@/lib/cars";
 import { importListing } from "@/lib/olx/import";
 import { normalizeOlx, OlxParseError } from "@/lib/olx/parse";
+import { olxSellerIds as sellerIds } from "@/lib/olx/sellers";
 import { storageWritable } from "@/lib/store/local";
 
 export type ImportState =
   | { ok: true; id: string; path: string; created: boolean; photos: number }
   | { ok: false; error: string };
-
-/** Akun OLX yang boleh diimpor (iklan milik showroom sendiri). */
-const sellerIds = () => (process.env.OLX_SELLER_IDS ?? "44649495").split(",").map((s) => s.trim()).filter(Boolean);
 
 export async function importFromOlx(payload: unknown, status: CarStatus, category?: Category): Promise<ImportState> {
   const gate = checkAdmin((await headers()).get("authorization"));
