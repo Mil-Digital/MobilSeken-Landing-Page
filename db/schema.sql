@@ -1,7 +1,7 @@
 -- Skema database MS Garage (Neon Postgres). Aman dijalankan berulang (idempotent).
 
 create table if not exists cars (
-  id              text primary key,                -- kode unit, mis. MS-0007 (tidak pernah dipakai ulang)
+  id              text primary key,                -- kode unit: kode Vehicle Inventory (MSB-073) atau sementara MS-0045
   status          text not null check (status in ('ready', 'booking', 'sold')),
   featured        boolean not null default false,
   brand           text not null,
@@ -34,6 +34,11 @@ alter table cars add column if not exists category text check (category in ('SUV
 -- Kode mobil di sheet Vehicle Inventory (mis. MSB-073), diisi di /admin/katalog (Des 2026). Dipakai untuk teks WhatsApp /
 -- label kode unit dan dibaca Apps Script Advertising Log lewat /api/katalog/kode. Juga dibuat otomatis oleh store/local.ts.
 alter table cars add column if not exists inventory_code text;
+
+-- Kode unit lama → kode sekarang (Des 2026). Kode unit = kode Vehicle Inventory (MSB-073); mobil baru dari OLX memakai
+-- kode sementara MS-00xx sampai kode MSB diisi di /admin/katalog. Saat diganti, link lama (/mobil/MS-0012-…) dialihkan
+-- ke kode baru dan events.car_id ikut dipindah. Juga dibuat otomatis oleh store/local.ts.
+create table if not exists car_aliases (old_id text primary key, new_id text not null, renamed_at timestamptz not null default now());
 
 -- Peristiwa pengunjung untuk dashboard: klik kartu, klik WhatsApp/telepon (leads), dll.
 create table if not exists events (

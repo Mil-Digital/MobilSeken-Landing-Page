@@ -185,6 +185,104 @@ function ensureInventoryColumn(sql: NonNullable<ReturnType<typeof db>>) {
   return inventoryColumn;
 }
 
+// ───────────── kode unit lama (setelah diganti ke kode Vehicle Inventory) ─────────────
+
+const ALIAS_FILE = join(process.cwd(), "content", "catalog", "aliases.json");
+
+function readFileAliases(): Record<string, string> {
+  try {
+    return JSON.parse(readFileSync(ALIAS_FILE, "utf8")) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+let aliasTable: Promise<unknown> | null = null;
+/** Tabel car_aliases (Des 2026): kode unit lama → kode sekarang. Dibuat otomatis bila belum ada (lihat db/schema.sql). */
+function ensureAliasTable(sql: NonNullable<ReturnType<typeof db>>) {
+  aliasTable ??= sql`create table if not exists car_aliases (
+      old_id text primary key, new_id text not null, renamed_at timestamptz not null default now())`.catch((e) => {
+    aliasTable = null;
+    throw e;
+  });
+  return aliasTable;
+}
+
+/** Semua kode unit lama → kode sekarang, mis. { "MS-0012": "MSB-073" }. */
+export async function readCarAliases(): Promise<Record<string, string>> {
+  const sql = db();
+  if (!sql) return readFileAliases();
+  await ensureAliasTable(sql);
+  const rows = (await sql`select old_id, new_id from car_aliases`) as { old_id: string; new_id: string }[];
+  return Object.fromEntries(rows.map((r) => [r.old_id, r.new_id]));
+}
+
+/**
+ * Kode lama → kode sekarang, untuk link lama (iklan, OLX, Google) dan halaman lama yang masih terbuka di browser.
+ * Kode yang tidak pernah diganti dikembalikan apa adanya.
+ */
+export async function currentCarIds(ids: string[]): Promise<string[]> {
+  const legacy = ids.filter((id) => /^MS-\d{4}$/.test(id));
+  if (!legacy.length) return ids;
+  let map: Record<string, string> = {};
+  const sql = db();
+  if (!sql) map = readFileAliases();
+  else {
+    try {
+      const rows = (await sql`select old_id, new_id from car_aliases where old_id = any(${legacy})`) as { old_id: string; new_id: string }[];
+      map = Object.fromEntries(rows.map((r) => [r.old_id, r.new_id]));
+    } catch {
+      return ids; // tabel belum ada = belum pernah ada kode yang diganti
+    }
+  }
+  return ids.map((id) => map[id] ?? id);
+}
+
+/**
+ * Ganti kode unit satu mobil (mis. MS-0012 → MSB-073), sekaligus: kode Vehicle Inventory, riwayat event pengunjung,
+ * dan catatan kode lama (link lama dialihkan). Satu transaksi: berhasil semua atau tidak sama sekali.
+ * Foto tidak dipindah (alamat foto tidak bergantung pada kode unit).
+ */
+export async function renameStoredCar(from: string, to: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const sql = db();
+  if (!sql) {
+    const cars = readFileCars();
+    const i = cars.findIndex((c) => c.id === from);
+    if (i < 0) return { ok: false, error: "Mobil tidak ditemukan." };
+    if (cars.some((c) => c.id === to)) return { ok: false, error: `Kode ${to} sudah dipakai mobil lain.` };
+    cars[i] = { ...cars[i], id: to, inventoryCode: to };
+    writeFileCars(cars);
+    const aliases = readFileAliases();
+    for (const k of Object.keys(aliases)) if (aliases[k] === from) aliases[k] = to;
+    delete aliases[to];
+    aliases[from] = to;
+    mkdirSync(dirname(ALIAS_FILE), { recursive: true });
+    writeFileSync(ALIAS_FILE, JSON.stringify(aliases, null, 1) + "\n");
+    return { ok: true };
+  }
+  await Promise.all([ensureInventoryColumn(sql), ensureAliasTable(sql)]);
+  const [have, taken, events] = await Promise.all([
+    sql`select 1 from cars where id = ${from}`,
+    sql`select 1 from cars where id = ${to}`,
+    sql`select to_regclass('public.events') is not null as ok`,
+  ]);
+  if (!have.length) return { ok: false, error: "Mobil tidak ditemukan." };
+  if (taken.length) return { ok: false, error: `Kode ${to} sudah dipakai mobil lain.` };
+  try {
+    await sql.transaction([
+      sql`update cars set id = ${to}, inventory_code = ${to}, updated_at = now() where id = ${from}`,
+      ...(events[0]?.ok ? [sql`update events set car_id = ${to} where car_id = ${from}`] : []),
+      sql`update car_aliases set new_id = ${to}, renamed_at = now() where new_id = ${from}`,
+      sql`delete from car_aliases where old_id = ${to}`,
+      sql`insert into car_aliases (old_id, new_id) values (${from}, ${to})
+        on conflict (old_id) do update set new_id = excluded.new_id, renamed_at = now()`,
+    ]);
+  } catch (e) {
+    return { ok: false, error: `Kode unit gagal diganti: ${(e as Error).message}` };
+  }
+  return { ok: true };
+}
+
 /** Simpan / hapus kode Vehicle Inventory satu mobil (null = hapus). Tidak disentuh impor & sync OLX. */
 export async function setStoredInventoryCode(id: string, code: string | null): Promise<boolean> {
   const sql = db();

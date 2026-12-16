@@ -11,7 +11,9 @@ import { CategorySelect } from "../category-select";
 import { RefreshButton } from "../refresh-button";
 import { StatusSelect } from "../status-select";
 import { AutoSyncStatus } from "./auto-sync";
+import { planRenames } from "@/lib/inventory-code";
 import { InventoryCodeInput } from "./inventory-code";
+import { RenameAll } from "./rename-all";
 import { OlxSync } from "./olx-sync";
 
 // "Sync dengan OLX" (server action di halaman ini) bisa memproses puluhan foto sampul pada sync pertama.
@@ -48,7 +50,8 @@ async function CarList() {
       </div>
     );
   }
-  const withCode = cars.filter((c) => c.inventoryCode).length;
+  const onCode = cars.filter((c) => c.inventoryCode && c.inventoryCode === c.id).length;
+  const plan = planRenames(cars);
   const sameCode = (c: (typeof cars)[number]) =>
     c.inventoryCode ? cars.filter((o) => o.id !== c.id && o.inventoryCode === c.inventoryCode).map((o) => o.id) : [];
   return (
@@ -59,11 +62,13 @@ async function CarList() {
     <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-[14px] bg-panel p-3">
       <p className="text-micro text-steel">
         Landing page menampilkan {cars.filter((c) => c.status !== "sold").length} mobil di daftar ini (kecuali yang berstatus
-        Terjual). Perubahan muncul otomatis dalam ±1 menit. Kode Vehicle Inventory terisi di {withCode} dari {cars.length}{" "}
-        mobil; kode ini dipakai di pesan WhatsApp dan untuk mencocokkan iklan Meta di Advertising Log.
+        Terjual). Perubahan muncul otomatis dalam ±1 menit. {onCode} dari {cars.length} mobil sudah memakai kode Vehicle
+        Inventory (MSB-…) sebagai kode unit: di alamat halaman, pesan WhatsApp, feed katalog Meta, dan Advertising Log.
+        Mobil baru dari OLX memakai kode sementara MS-00xx sampai kode MSB-nya diisi.
       </p>
       <RefreshButton />
     </div>
+    <RenameAll ready={plan.renames.length} skipped={plan.skipped.map((x) => ({ id: x.id, reason: x.reason }))} />
     <ul className="mt-4 grid gap-3">
       {cars.map((c) => (
         <li key={c.id} className="flex items-center gap-3 rounded-[16px] border border-hairline bg-cabin p-2.5">
@@ -74,7 +79,8 @@ async function CarList() {
               {c.brand} {c.model} {c.year}
             </p>
             <p className="tnum mt-0.5 text-micro text-steel">
-              {c.id} · {priceShort(c.price)} · {c.images.length} foto
+              {c.id}
+              {c.inventoryCode && c.inventoryCode !== c.id ? ` → ${c.inventoryCode}` : ""} · {priceShort(c.price)} · {c.images.length} foto
             </p>
             <p className="mt-0.5 truncate text-micro text-steel">
               {c.olx.status && c.olx.status !== "active" && (

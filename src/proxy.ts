@@ -8,7 +8,8 @@ import { canonicalPathById } from "@/lib/cars";
 export async function proxy(req: NextRequest) {
   if (req.nextUrl.pathname.startsWith("/admin")) return adminGate(req);
 
-  const match = /^\/mobil\/(MS-\d{4})(?:-[^/]*)?\/?$/i.exec(req.nextUrl.pathname);
+  // Kode unit MSB-073 (Vehicle Inventory) atau MS-0012 (sementara / lama → dialihkan ke kode barunya).
+  const match = /^\/mobil\/(msb-\d{3,4}|ms-\d{4})(?:-[^/]*)?\/?$/i.exec(req.nextUrl.pathname);
   if (!match) return NextResponse.next();
 
   const canonical = await canonicalPathById(match[1].toUpperCase());

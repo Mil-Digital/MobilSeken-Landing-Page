@@ -10,7 +10,7 @@ import { PressLink } from "@/components/press";
 import { SiteFooter } from "@/components/showroom";
 import { allCarIds, carPath, carTitle, getCar, similarCars, type Car } from "@/lib/cars";
 import { km, priceFull, priceShort } from "@/lib/format";
-import { displayCode } from "@/lib/inventory-code";
+import { carIdFromSlug, displayCode } from "@/lib/inventory-code";
 import type { CardCar } from "@/lib/filters";
 import { telLink, waLink } from "@/lib/site";
 
@@ -24,9 +24,8 @@ export async function generateStaticParams() {
 }
 
 async function resolve(slug: string) {
-  const match = /^(MS-\d{4})(?:-.*)?$/i.exec(slug);
-  if (!match) return null;
-  return getCar(match[1].toUpperCase());
+  const id = carIdFromSlug(slug);
+  return id ? getCar(id) : null;
 }
 
 export async function generateMetadata({ params }: PageProps<"/mobil/[slug]">): Promise<Metadata> {

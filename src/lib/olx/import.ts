@@ -3,6 +3,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { allKnownIds, carPath, type CarImage, type CarStatus } from "@/lib/cars";
+import { isLegacyId } from "@/lib/inventory-code";
 import { putMedia, readStoredCars, saveCar, type StoredCar } from "@/lib/store/local";
 import { suggestCategory, type Category } from "@/lib/category";
 import type { OlxListing } from "./parse";
@@ -80,10 +81,13 @@ async function processImages(carId: string, listing: OlxListing): Promise<CarIma
   return images;
 }
 
-/** Kode unit berikutnya: tidak pernah memakai ulang kode yang pernah ada. */
+/**
+ * Kode unit sementara untuk mobil baru (MS-00xx), dipakai sampai kode Vehicle Inventory-nya diisi di /admin/katalog.
+ * Tidak pernah memakai ulang kode MS yang pernah ada (termasuk yang sudah diganti ke kode MSB).
+ */
 async function nextId(stored: StoredCar[], bump = 0): Promise<string> {
   const used = new Set([...(await allKnownIds()), ...stored.map((c) => c.id)]);
-  const max = Math.max(0, ...[...used].map((id) => Number(id.replace(/\D/g, "")) || 0));
+  const max = Math.max(0, ...[...used].filter(isLegacyId).map((id) => Number(id.slice(3))));
   return `MS-${String(max + 1 + bump).padStart(4, "0")}`;
 }
 

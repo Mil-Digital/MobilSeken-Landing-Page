@@ -84,8 +84,8 @@ function attribution(): Attr {
   return attrCache!;
 }
 
-/** Kode unit dari URL detail mobil (/mobil/MS-0007-…). */
-export const carFromPath = (path: string) => path.match(/^\/mobil\/(MS-\d{4})/)?.[1] ?? null;
+/** Kode unit dari URL detail mobil (/mobil/MSB-073-… atau kode sementara /mobil/MS-0045-…). */
+export const carFromPath = (path: string) => path.match(/^\/mobil\/(MSB-\d{3,4}|MS-\d{4})(?=[-/]|$)/)?.[1] ?? null;
 
 type TrackOpts = {
   label?: string | null;

@@ -3,7 +3,7 @@
 // Fase 2 menggantikan modul ini dengan query Neon Postgres; bentuk tipe `Car` sengaja mengikuti skema di brief.
 
 import { cacheLife, cacheTag } from "next/cache";
-import { readStoredCars } from "./store/local";
+import { currentCarIds, readCarAliases, readStoredCars } from "./store/local";
 import photos from "./dummy-photos.json";
 import { slugify } from "./format";
 import { suggestCategory, type Category } from "./category";
@@ -247,10 +247,17 @@ export async function getCar(id: string): Promise<Car | null> {
   return (await allCars()).find((c) => c.id === id) ?? null;
 }
 
-/** Dipakai proxy (redirect slug): baca langsung, tanpa cache. */
+/**
+ * Dipakai proxy (redirect slug): baca langsung, tanpa cache. Kode unit lama (sebelum diganti ke kode Vehicle
+ * Inventory, mis. MS-0012) → URL mobil yang sama dengan kode barunya, supaya link di iklan / OLX lama tetap jalan.
+ */
 export async function canonicalPathById(id: string): Promise<string | null> {
-  const car = (await allCars()).find((c) => c.id === id);
-  return car ? carPath(car) : null;
+  const cars = await allCars();
+  const car = cars.find((c) => c.id === id);
+  if (car) return carPath(car);
+  const [now] = await currentCarIds([id]);
+  const moved = now !== id ? cars.find((c) => c.id === now) : null;
+  return moved ? carPath(moved) : null;
 }
 
 export async function allCarIds() {
@@ -260,9 +267,10 @@ export async function allCarIds() {
   return (await allCars()).map((c) => ({ id: c.id, path: carPath(c) }));
 }
 
-/** Semua kode unit yang pernah dipakai (untuk membuat kode baru tanpa memakai ulang). */
+/** Semua kode unit yang pernah dipakai, termasuk kode lama yang sudah diganti (kode baru tidak memakai ulang). */
 export async function allKnownIds(): Promise<string[]> {
-  return [...(await readStoredCars()).map((c) => c.id), ...DUMMY.map((c) => c.id)];
+  const [stored, aliases] = await Promise.all([readStoredCars(), readCarAliases()]);
+  return [...stored.map((c) => c.id), ...Object.keys(aliases), ...DUMMY.map((c) => c.id)];
 }
 
 export async function similarCars(car: Car, limit = 4): Promise<Car[]> {

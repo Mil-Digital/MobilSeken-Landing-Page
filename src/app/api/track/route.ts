@@ -8,7 +8,9 @@ import { classify } from "@/lib/analytics/classify";
 import { cleanUtm } from "@/lib/analytics/utm";
 import { EVENT_TYPES } from "@/lib/analytics/events";
 import { getCar } from "@/lib/cars";
+import { CAR_ID } from "@/lib/inventory-code";
 import { capiReady, cookieValue, sendCapi } from "@/lib/meta/capi";
+import { currentCarIds } from "@/lib/store/local";
 import { metaEventsFor } from "@/lib/meta/events";
 
 const str = (max: number) => z.string().trim().max(max).optional().nullable();
@@ -16,14 +18,14 @@ const str = (max: number) => z.string().trim().max(max).optional().nullable();
 const Body = z.object({
   type: z.enum(EVENT_TYPES),
   path: z.string().max(300),
-  car: z.string().regex(/^MS-\d{4}$/).optional().nullable(),
+  car: z.string().regex(CAR_ID).optional().nullable(),
   label: str(80),
   s: z.string().regex(/^[a-z0-9]{8,32}$/),
   v: z.string().regex(/^[a-z0-9]{8,32}$/),
   e: z.string().regex(/^[a-z0-9]{8,32}$/).optional(),
   /** true = pindah halaman di dalam situs (tanpa muat ulang). */
   nav: z.boolean().optional(),
-  ids: z.array(z.string().regex(/^MS-\d{4}$/)).max(10).optional().catch(undefined),
+  ids: z.array(z.string().regex(CAR_ID)).max(10).optional().catch(undefined),
   /** Kode Test events Meta (kunjungan tes pemilik): dikirim ke CAPI, tidak disimpan di laporan. */
   t: z.string().regex(/^TEST\d{3,10}$/).optional().catch(undefined),
   /** Browser menandai klik lead ini ganda / terlalu cepat (lihat src/lib/track.ts). */
@@ -64,6 +66,9 @@ export async function POST(req: Request) {
     return new Response(null, { status: 400 });
   }
   if (body.path.startsWith("/admin")) return none();
+  // Halaman yang dibuka sebelum kode unit diganti ke kode Vehicle Inventory masih mengirim kode lama.
+  if (body.car) [body.car] = await currentCarIds([body.car]);
+  if (body.ids?.length) body.ids = await currentCarIds(body.ids);
 
   const a = { ...body.a, cmp: cleanUtm(body.a.cmp), cnt: cleanUtm(body.a.cnt), trm: cleanUtm(body.a.trm), src: cleanUtm(body.a.src) };
   const { channel, platform } = classify({ utmSource: a.src, utmMedium: a.med, utmCampaign: a.cmp, clickId: a.cid, referrer: a.ref });
